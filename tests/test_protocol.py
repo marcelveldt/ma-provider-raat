@@ -4,7 +4,7 @@ import asyncio
 import struct
 
 from raat.device import PcmFormat, RaatDevice, choose_format
-from raat.link import LL_REQUEST, MSG_AUDIO, audio_message, frame
+from raat.link import LL_REQUEST, MSG_AUDIO, RaatLink, audio_message, frame
 from raat.player import control_command, status_message, to_device_volume, to_volume_level
 from raat.sood import RAAT_SERVICE_ID, Endpoint, decode, encode, query_packets
 from tests.fake_endpoint import FakeEndpoint
@@ -133,6 +133,18 @@ async def test_link_connects_and_reads_formats() -> None:
         assert fake.setups == [(96000, 24, 2)]
         await device.teardown()
         assert device.output is None
+    finally:
+        await device.close()
+        await fake.close()
+
+
+async def test_link_answers_keepalives() -> None:
+    """The link answers each keepalive of the endpoint, which drops a silent link."""
+    fake = FakeEndpoint()
+    await fake.start()
+    link = RaatLink("127.0.0.1", fake.port, lambda _event: None)
+    try:
+        await link.connect()
         fake.ping()
         for _ in range(50):
             if fake.keepalives:
@@ -140,5 +152,5 @@ async def test_link_connects_and_reads_formats() -> None:
             await asyncio.sleep(0.01)
         assert fake.keepalives == 1
     finally:
-        await device.close()
+        await link.close()
         await fake.close()

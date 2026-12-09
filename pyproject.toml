@@ -1,5 +1,5 @@
 [project]
-name = "community-provider-template"
+name = "raat"
 version = "0.0.0"
 description = "A community provider for Music Assistant"
 license = "Apache-2.0"
@@ -10,7 +10,7 @@ dependencies = []
 dev = [
   # the server version this provider is developed against: a release tag or a commit after the @;
   # scripts/server_pin.py moves it to a release, with the sendspin group below
-  "music-assistant @ git+https://github.com/music-assistant/server@2.11.0.dev2026120903",
+  "music-assistant @ git+https://github.com/music-assistant/server@aede1916f73379b15673393b7d2078c0c8af6417",
   {include-group = "sendspin"},
   "codespell==2.4.3",
   "mypy==2.3.0",
@@ -23,7 +23,7 @@ dev = [
 # the requirements of the server's Sendspin provider, which it starts at every boot, as in
 # music_assistant/providers/sendspin/manifest.json of the server; scripts/server_pin.py copies them
 sendspin = [
-  "aiosendspin[server]==13.0.0",
+  "aiosendspin[server]==13.1.0",
   "av==19.0.2",
   "soxr==1.1.0",
 ]

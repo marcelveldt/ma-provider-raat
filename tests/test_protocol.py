@@ -1,0 +1,137 @@
+"""Tests of SOOD, the LL link and the helpers of the player."""
+
+import struct
+
+from raat.device import PcmFormat, RaatDevice, choose_format
+from raat.link import LL_REQUEST, MSG_AUDIO, audio_message, frame
+from raat.player import control_command, status_message, to_device_volume, to_volume_level
+from raat.sood import RAAT_SERVICE_ID, Endpoint, decode, encode, query_packets
+from tests.fake_endpoint import FakeEndpoint
+
+REPLY = {
+    "service_id": RAAT_SERVICE_ID,
+    "unique_id": "abc-123",
+    "tcp_port": "9200",
+    "vendor": "Acme",
+    "model": "Receiver 1",
+    "raat_version": "1.1.40",
+}
+
+
+def test_sood_round_trip() -> None:
+    """A packet decodes to the kind and properties it was encoded with."""
+    packet = encode("R", REPLY)
+    assert packet.startswith(b"SOOD\x02R")
+    assert decode(packet) == ("R", REPLY)
+
+
+def test_sood_null_value_and_garbage() -> None:
+    """A value of length 0xFFFF is absent; anything that is not SOOD decodes to None."""
+    packet = encode("R", {"a": "1"}) + b"\x01b\xff\xff"
+    assert decode(packet) == ("R", {"a": "1", "b": None})
+    assert decode(b"HTTP/1.1 200 OK") is None
+    assert decode(b"SOOD\x02R\x05ab") is None
+
+
+def test_query_packets_ask_for_raat() -> None:
+    """The queries name the RAAT service, under both keys, with one transaction id."""
+    decoded = [decode(packet) for packet in query_packets()]
+    assert [packet[0] for packet in decoded if packet] == ["Q", "Q"]
+    props = [packet[1] for packet in decoded if packet]
+    assert props[0]["query_service_id"] == RAAT_SERVICE_ID
+    assert props[1]["service_id"] == RAAT_SERVICE_ID
+    assert props[0]["_tid"] == props[1]["_tid"]
+
+
+def test_endpoint_from_reply() -> None:
+    """A reply of RAAT gives an endpoint; one of another service or without a port none."""
+    endpoint = Endpoint.from_reply(REPLY, "192.0.2.10")
+    assert endpoint == Endpoint(
+        "abc-123", "192.0.2.10", 9200, "Acme Receiver 1", "Acme", "Receiver 1", "1.1.40"
+    )
+    assert Endpoint.from_reply({**REPLY, "service_id": "other"}, "192.0.2.10") is None
+    assert Endpoint.from_reply({**REPLY, "tcp_port": None}, "192.0.2.10") is None
+    named = Endpoint.from_reply({**REPLY, "name": "Living"}, "192.0.2.10")
+    assert named is not None
+    assert named.name == "Living"
+
+
+def test_ll_framing() -> None:
+    """A frame holds its total length and type; audio starts with its sample index."""
+    assert frame(LL_REQUEST, b"abc") == struct.pack(">II", 11, LL_REQUEST) + b"abc"
+    body = audio_message(-1, b"\x01\x02")
+    assert body == b"\xff" * 8 + b"\x01\x02"
+    assert frame(MSG_AUDIO, body)[:8] == struct.pack(">II", 18, 2)
+
+
+def test_choose_format() -> None:
+    """The format of the audio where the endpoint takes it, else the nearest above, else the best."""
+    supported = [(44100, 16, 2), (44100, 24, 2), (96000, 24, 2), (48000, 24, 6)]
+    assert choose_format(supported, 44100, 16) == PcmFormat(44100, 16)
+    assert choose_format(supported, 44100, 24) == PcmFormat(44100, 24)
+    assert choose_format(supported, 88200, 24) == PcmFormat(96000, 24)
+    assert choose_format(supported, 48000, 16) == PcmFormat(96000, 24)
+    assert choose_format(supported, 192000, 32) == PcmFormat(96000, 24)
+    assert choose_format([], 96000, 24) == PcmFormat(44100, 16)
+
+
+def test_volume_mapping() -> None:
+    """Levels of 0..100 map onto the range and step of the device, and back."""
+    state = {"min": 0, "max": 99, "step": 1, "value": 50}
+    assert to_device_volume(0, state) == 0
+    assert to_device_volume(100, state) == 99
+    assert to_device_volume(50, state) == 50
+    assert to_volume_level(state) == 51
+    decibels = {"min": -80, "max": 0, "step": 0.5, "value": -40}
+    assert to_device_volume(50, decibels) == -40
+    assert to_volume_level(decibels) == 50
+    assert to_volume_level({"min": 0, "max": 0, "value": 0}) is None
+    assert to_volume_level({}) is None
+
+
+def test_control_command() -> None:
+    """The buttons of a device map onto player commands, whatever shape the event has."""
+    assert control_command(["play"]) == "cmd_play"
+    assert control_command({"1": "PlayPause", "n": 1}) == "cmd_play_pause"
+    assert control_command([{"control": "next"}]) == "cmd_next_track"
+    assert control_command(["previous_track"]) == "cmd_previous_track"
+    assert control_command(["volume_up"]) is None
+
+
+def test_status_message() -> None:
+    """The status names what plays on the lines the device shows."""
+    from music_assistant_models.player import PlayerMedia  # noqa: PLC0415
+
+    media = PlayerMedia(uri="x", title="Song", artist="Band", album="Album", duration=200)
+    status = status_message("playing", media, 12.4)
+    assert status["state"] == "playing"
+    assert status["seek"] == 12
+    assert status["now_playing"]["one_line"] == "Song - Band"
+    assert status["now_playing"]["three_line_subsubtitle"] == "Album"
+    assert status["now_playing"]["length"] == 200
+    assert "now_playing" not in status_message("stopped", None, 0)
+
+
+async def test_link_connects_and_reads_formats() -> None:
+    """The device loads the script, reads the formats and the volume, and sets the output up."""
+    fake = FakeEndpoint()
+    await fake.start()
+    endpoint = Endpoint("id", "127.0.0.1", fake.port, "Fake", "Acme", "R1", "1")
+    import logging  # noqa: PLC0415
+
+    device = RaatDevice(endpoint, logging.getLogger("test"))
+    try:
+        await device.connect()
+        assert device.connected
+        assert sorted(device.formats) == sorted(fake.formats)
+        assert device.volume_state is not None
+        assert device.volume_state["max"] == 99
+        await device.setup(PcmFormat(96000, 24))
+        assert device.output == PcmFormat(96000, 24)
+        assert device.output_delay_ns == 50_000_000
+        assert fake.setups == [(96000, 24, 2)]
+        await device.teardown()
+        assert device.output is None
+    finally:
+        await device.close()
+        await fake.close()

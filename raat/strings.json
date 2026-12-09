@@ -1,0 +1,6 @@
+{
+  "manifest": {
+    "name": "RAAT",
+    "description": "Experimental: plays to devices that support RAAT, alone or in sync with other speakers. Based on reverse engineering of the protocol and not endorsed by Roon. A firmware update that adds extra security to a device can stop it from working."
+  }
+}

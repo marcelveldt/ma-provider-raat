@@ -1,0 +1,6 @@
+{
+  "manifest": {
+    "name": "RAAT",
+    "description": "Experimenteel: speelt af op apparaten die RAAT ondersteunen, alleen of synchroon met andere speakers. Gebaseerd op reverse engineering van het protocol en niet goedgekeurd door Roon. Een firmware-update die extra beveiliging aan een apparaat toevoegt, kan ervoor zorgen dat het niet meer werkt."
+  }
+}

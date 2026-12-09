@@ -44,5 +44,5 @@ jobs:
     name: Catalog checks
     uses: music-assistant/community-catalog/.github/workflows/check-provider.yml@main
     with:
-      folder: example_music
+      folder: raat
       channel: nightly

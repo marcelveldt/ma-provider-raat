@@ -239,6 +239,41 @@ async def test_bridge_places_chunks_on_the_device_clock(
     assert fake.statuses[-1]["state"] == "stopped"
 
 
+async def test_bridge_writes_no_further_ahead_than_the_stream_holds(
+    fake: FakeEndpoint, device: RaatDevice
+) -> None:
+    """Audio Sendspin delivers far ahead waits until it fits the stream of the output."""
+    fake.speed = 1.0
+    provider = MagicMock()
+    provider.logger = logging.getLogger("test")
+    protocol = MagicMock()
+    protocol.protocol_id = "raat_id"
+    protocol.device = device
+    protocol.player = None
+    server = MagicMock()
+    server.clock.now_us = lambda: time.monotonic_ns() // 1000
+    bridge = SendspinRaatBridge(provider, protocol, server)
+    bridge.format = PcmFormat(44100, 16)
+    bridge._on_stream_start(MagicMock())  # noqa: SLF001 - what Sendspin calls
+    first_us = server.clock.now_us() + 2_000_000
+    # 30 s of audio in chunks of a second, all delivered at once
+    for index in range(30):
+        bridge._on_audio_chunk(  # noqa: SLF001 - what Sendspin calls
+            AudioChunk(
+                data=bytes(44100 * 4),
+                timestamp_us=first_us + index * 1_000_000,
+                duration_us=1_000_000,
+                byte_count=44100 * 4,
+            )
+        )
+    await _until(lambda: bool(fake.outputs and fake.outputs[0].writes))
+    await asyncio.sleep(0.5)
+    written = sum(frames for _, frames in fake.frames_at(fake.outputs[0]))
+    # the first chunk plays 2 s from now: 10 s ahead reaches into the 12th second
+    assert 10 * 44100 <= written <= 12 * 44100
+    await bridge.stop()
+
+
 async def _until(check: Callable[[], bool], timeout: float = 10) -> None:
     """Wait until a check holds."""
     async with asyncio.timeout(timeout):

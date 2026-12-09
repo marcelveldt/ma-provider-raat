@@ -218,7 +218,12 @@ local function on_audio(body)
   if not state.stream then return end
   local sample = string.unpack(">i8", body)
   local pcm = body:sub(9)
-  state.stream:write_chmap(sample, 0.0, 0.0, buffer.new(pcm), #pcm // state.frame_bytes, -1)
+  local frames = #pcm // state.frame_bytes
+  -- audio beyond what the stream holds would overwrite audio still to play
+  if sample + frames > play_head() + state.format.sample_rate * STREAM_SECONDS then
+    error("audio at sample " .. sample .. " is beyond the stream")
+  end
+  state.stream:write_chmap(sample, 0.0, 0.0, buffer.new(pcm), frames, -1)
 end
 
 local function on_artwork(body)

@@ -56,6 +56,8 @@ BRIDGE_FORMATS = ((44100, 24), (48000, 24), (44100, 16), (48000, 16))
 WARM_START_LEAD_MS = 1500
 COLD_START_LEAD_MS = 6500
 MIN_BUFFER_MS = 1000
+# how far ahead of the play head audio is written; the stream of the output holds 20 s
+WRITE_AHEAD_NS = 10_000_000_000
 # the time a start gets on top of the output delay of the device
 START_MARGIN_NS = 50_000_000
 # a clear of the audio ahead must be this much further ahead than the output delay
@@ -360,6 +362,13 @@ class SendspinRaatBridge:
         for _ in range(CLOCK_FAST_READINGS):
             await self._read_clock()
             await asyncio.sleep(CLOCK_FAST_INTERVAL)
+        self.logger.debug(
+            "Output of %s ready in %s, %d clock readings, delay %.0f ms",
+            self.protocol.display_name,
+            self.format,
+            self.clock.count,
+            self.device.output_delay_ns / 1e6,
+        )
         self._ready = True
         if self._clock_task is not None:
             self._clock_task.cancel()
@@ -381,15 +390,27 @@ class SendspinRaatBridge:
             self._clear_from_us = None
             self._silence_from(from_us)
         if not self.clock.ready or self.device.output != self.format:
+            self.logger.debug(
+                "Output of %s not ready: clock %s, output %s",
+                self.protocol.display_name,
+                self.clock.ready,
+                self.device.output,
+            )
             self._ready = False
             return
         now_ns = self.clock.to_device_ns(self.sendspin_server.clock.now_us())
+        late = 0
         while self._pending and self._streaming:
-            chunk = self._pending.popleft()
+            chunk = self._pending[0]
             due_ns = self.clock.to_device_ns(chunk.timestamp_us)
+            if self._placer is not None and due_ns > now_ns + WRITE_AHEAD_NS:
+                # the stream of the output only holds so much: the rest waits its turn
+                break
+            self._pending.popleft()
             if self._placer is None:
                 if due_ns < now_ns + self.device.output_delay_ns + START_MARGIN_NS:
                     # too late to start the output with
+                    late += 1
                     continue
                 timeline = Timeline(self._base_sample, due_ns, self.format.sample_rate)
                 self._placer = ChunkPlacer(timeline, self.format.frame_bytes)
@@ -403,6 +424,12 @@ class SendspinRaatBridge:
                 continue
             sample, data = self._placer.place(due_ns, chunk.data)
             link.send_audio(sample, data)
+        if late:
+            self.logger.debug(
+                "Dropped %d chunks of %s that came too late to start with",
+                late,
+                self.protocol.display_name,
+            )
         await link.drain()
 
     def _silence_from(self, from_us: int) -> None:

@@ -219,8 +219,11 @@ local function on_audio(body)
   local sample = string.unpack(">i8", body)
   local pcm = body:sub(9)
   local frames = #pcm // state.frame_bytes
+  -- the output can be gone already; its loss is reported on its own
+  local ok, head = pcall(play_head)
+  if not ok then return end
   -- audio beyond what the stream holds would overwrite audio still to play
-  if sample + frames > play_head() + state.format.sample_rate * STREAM_SECONDS then
+  if sample + frames > head + state.format.sample_rate * STREAM_SECONDS then
     error("audio at sample " .. sample .. " is beyond the stream")
   end
   state.stream:write_chmap(sample, 0.0, 0.0, buffer.new(pcm), frames, -1)

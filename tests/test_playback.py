@@ -239,10 +239,10 @@ async def test_bridge_places_chunks_on_the_device_clock(
     assert fake.statuses[-1]["state"] == "stopped"
 
 
-async def test_bridge_writes_no_further_ahead_than_the_stream_holds(
+async def test_bridge_writes_no_further_ahead_than_its_window(
     fake: FakeEndpoint, device: RaatDevice
 ) -> None:
-    """Audio Sendspin delivers far ahead waits until it fits the stream of the output."""
+    """Audio Sendspin delivers far ahead waits until it is due within the write window."""
     fake.speed = 1.0
     provider = MagicMock()
     provider.logger = logging.getLogger("test")
@@ -269,8 +269,8 @@ async def test_bridge_writes_no_further_ahead_than_the_stream_holds(
     await _until(lambda: bool(fake.outputs and fake.outputs[0].writes))
     await asyncio.sleep(0.5)
     written = sum(frames for _, frames in fake.frames_at(fake.outputs[0]))
-    # the first chunk plays 2 s from now: 10 s ahead reaches into the 12th second
-    assert 10 * 44100 <= written <= 12 * 44100
+    # the first chunk plays 2 s from now, the window reaches 3 s ahead
+    assert 44100 <= written <= 4 * 44100
     await bridge.stop()
 
 

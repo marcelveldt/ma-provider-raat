@@ -57,8 +57,8 @@ BRIDGE_FORMATS = ((44100, 24), (48000, 24), (44100, 16), (48000, 16))
 WARM_START_LEAD_MS = 1500
 COLD_START_LEAD_MS = 6500
 MIN_BUFFER_MS = 1000
-# how far ahead of the play head audio is written; the stream of the output holds 20 s
-WRITE_AHEAD_NS = 10_000_000_000
+# how far ahead of now audio is written: devices choke on large bursts
+WRITE_AHEAD_NS = 3_000_000_000
 # the time a start gets on top of the output delay of the device
 START_MARGIN_NS = 50_000_000
 # a clear of the audio ahead must be this much further ahead than the output delay
@@ -417,7 +417,7 @@ class SendspinRaatBridge:
             chunk = self._pending[0]
             due_ns = self.clock.to_device_ns(chunk.timestamp_us)
             if self._placer is not None and due_ns > now_ns + WRITE_AHEAD_NS:
-                # the stream of the output only holds so much: the rest waits its turn
+                # the rest waits its turn
                 break
             self._pending.popleft()
             if self._placer is None:

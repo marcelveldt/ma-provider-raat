@@ -1,5 +1,6 @@
 """Tests of SOOD, the LL link and the helpers of the player."""
 
+import asyncio
 import struct
 
 from raat.device import PcmFormat, RaatDevice, choose_format
@@ -132,6 +133,12 @@ async def test_link_connects_and_reads_formats() -> None:
         assert fake.setups == [(96000, 24, 2)]
         await device.teardown()
         assert device.output is None
+        fake.ping()
+        for _ in range(50):
+            if fake.keepalives:
+                break
+            await asyncio.sleep(0.01)
+        assert fake.keepalives == 1
     finally:
         await device.close()
         await fake.close()

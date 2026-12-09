@@ -237,8 +237,12 @@ class RaatLink:
             if (future := self._requests.get(request_id)) and not future.done():
                 future.set_result(response)
             return
+        if frame_type == LL_KEEPALIVE:
+            # the endpoint drops the link when it hears nothing back within the timeout
+            self._send(LL_KEEPALIVE, b"")
+            return
         if frame_type >= LL_SESSION_LIMIT:
-            # keepalives and frames we do not use
+            # frames we do not use
             return
         try:
             event = json.loads(body)

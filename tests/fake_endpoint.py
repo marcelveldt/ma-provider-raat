@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from raat.link import (
+    LL_KEEPALIVE,
     LL_REQUEST,
     LL_RESPONSE,
     MSG_ARTWORK,
@@ -66,6 +67,7 @@ class FakeEndpoint:
         self.output: Output | None = None
         self.outputs: list[Output] = []
         self.volume = {"type": "number", "min": 0, "max": 99, "step": 1, "value": 20, "mute": False}
+        self.keepalives = 0
         self.port = 0
         self._server: asyncio.Server | None = None
         self._writer: asyncio.StreamWriter | None = None
@@ -107,6 +109,11 @@ class FakeEndpoint:
         if self._writer is not None:
             self._writer.write(frame(MSG_COMMAND, json.dumps(event).encode()))
 
+    def ping(self) -> None:
+        """Send a keepalive to the server."""
+        if self._writer is not None:
+            self._writer.write(frame(LL_KEEPALIVE, b""))
+
     def frames_at(self, output: Output) -> list[tuple[int, int]]:
         """Return the writes of an output as (first sample, frames), merged where contiguous."""
         merged: list[tuple[int, int]] = []
@@ -137,6 +144,8 @@ class FakeEndpoint:
             if request.get("request") == "load_script":
                 assert "raat.session.message_handlers" in request["script"]
                 self.emit({"evt": "loaded", "volume": self.volume})
+        elif frame_type == LL_KEEPALIVE:
+            self.keepalives += 1
         elif frame_type == MSG_AUDIO:
             (sample,) = struct.unpack_from(">q", body)
             assert self.output is not None

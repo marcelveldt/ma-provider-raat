@@ -20,6 +20,7 @@ from collections import deque
 from contextlib import suppress
 from typing import TYPE_CHECKING, Any, ClassVar, cast
 
+import numpy as np
 from aiosendspin.models.core import ClientHelloPayload
 from aiosendspin.models.core import DeviceInfo as SendspinDeviceInfo
 from aiosendspin.models.player import ClientHelloPlayerSupport, SupportedAudioFormat
@@ -86,6 +87,18 @@ def bridge_format(supported: list[tuple[int, int, int]]) -> PcmFormat:
             return PcmFormat(rate, bits)
     rate, bits = min(stereo)
     return PcmFormat(rate, bits)
+
+
+def packed_pcm(data: bytes, bit_depth: int) -> bytes:
+    """
+    Return Sendspin bridge audio as packed little-endian PCM.
+
+    :param data: Audio as the bridge role delivers it: 24-bit samples in 32-bit containers.
+    :param bit_depth: The bit depth of the audio.
+    """
+    if bit_depth != 24:
+        return data
+    return np.frombuffer(data, dtype=np.uint8).reshape(-1, 4)[:, 1:].tobytes()
 
 
 class SendspinRaatBridge:
@@ -414,7 +427,9 @@ class SendspinRaatBridge:
                     continue
                 timeline = Timeline(self._base_sample, due_ns, self.format.sample_rate)
                 self._placer = ChunkPlacer(timeline, self.format.frame_bytes)
-                sample, data = self._placer.place(due_ns, chunk.data)
+                sample, data = self._placer.place(
+                    due_ns, packed_pcm(chunk.data, self.format.bit_depth)
+                )
                 link.send_audio(sample, data)
                 await link.command(f"start_at {timeline.sample} {timeline.device_ns}", "started")
                 self.device.mark_active()
@@ -422,7 +437,7 @@ class SendspinRaatBridge:
                     "Started %s %.0f ms ahead", self.protocol.display_name, (due_ns - now_ns) / 1e6
                 )
                 continue
-            sample, data = self._placer.place(due_ns, chunk.data)
+            sample, data = self._placer.place(due_ns, packed_pcm(chunk.data, self.format.bit_depth))
             link.send_audio(sample, data)
         if late:
             self.logger.debug(

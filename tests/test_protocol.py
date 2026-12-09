@@ -3,6 +3,7 @@
 import asyncio
 import struct
 
+from raat.bridge import packed_pcm
 from raat.device import PcmFormat, RaatDevice, choose_format
 from raat.link import LL_REQUEST, MSG_AUDIO, RaatLink, audio_message, frame
 from raat.player import control_command, status_message, to_device_volume, to_volume_level
@@ -154,3 +155,10 @@ async def test_link_answers_keepalives() -> None:
     finally:
         await link.close()
         await fake.close()
+
+
+def test_packed_pcm() -> None:
+    """24-bit audio in 32-bit containers is packed to three bytes a sample; other depths pass."""
+    s32 = struct.pack("<2i", 0x12345600, -256)
+    assert packed_pcm(s32, 24) == bytes([0x56, 0x34, 0x12, 0xFF, 0xFF, 0xFF])
+    assert packed_pcm(b"\x01\x02", 16) == b"\x01\x02"

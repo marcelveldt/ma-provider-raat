@@ -62,6 +62,37 @@ async def test_discovered_endpoint_plays(
         await fake.close()
 
 
+async def test_new_media_replaces_the_stream_that_plays(
+    mass: MusicAssistant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Media played over media that plays keeps the player playing."""
+    fake = FakeEndpoint()
+    await fake.start()
+    endpoint = Endpoint("fake-2", "127.0.0.1", fake.port, "Fake receiver", "Acme", "R1", "1")
+
+    async def discover(_local_ips: list[str], on_endpoint: Callable[[Endpoint], None]) -> None:
+        on_endpoint(endpoint)
+
+    module = importlib.import_module(f"music_assistant.providers.{DOMAIN}.provider")
+    monkeypatch.setattr(module, "discover", discover)
+    try:
+        await mass.config.setup_provider(DOMAIN)
+        protocol = await _wait_for(lambda: mass.players.get_protocol("raat_fake-2"))
+        await _wait_for(lambda: protocol.player)
+        protocol.device.mark_active()
+        monkeypatch.setattr(protocol, "_get_audio", _silence)
+        await protocol.play_media(PlayerMedia(uri="first", title="First", duration=2))
+        await _wait_for(lambda: fake.output is not None and fake.output.start_ns is not None)
+        await protocol.play_media(PlayerMedia(uri="second", title="Second", duration=2))
+        await asyncio.sleep(0.5)
+        assert protocol.playback_state == PlaybackState.PLAYING
+        assert protocol.current_media is not None
+        assert protocol.current_media.title == "Second"
+        assert all(status["state"] != "stopped" for status in fake.statuses)
+    finally:
+        await fake.close()
+
+
 async def _silence(_media: PlayerMedia, audio_format: AudioFormat) -> AsyncGenerator[bytes]:
     """Return two seconds of silence in the format asked for."""
     frame_bytes = audio_format.channels * audio_format.bit_depth // 8

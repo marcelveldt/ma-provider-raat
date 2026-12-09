@@ -326,8 +326,11 @@ class RaatPlayer(PlayerProtocol):
         await self._stop_stream(teardown=False)
         self.update_state()
 
-    async def _stop_stream(self, *, teardown: bool) -> None:
+    async def _stop_stream(self, *, teardown: bool, stream: LocalStream | None = None) -> None:
+        """Stop what plays, or only `stream` when that is still what plays."""
         async with self._stream_lock:
+            if stream is not None and self._stream is not stream:
+                return
             stream, self._stream = self._stream, None
             if stream is not None:
                 await stream.stop()
@@ -346,7 +349,8 @@ class RaatPlayer(PlayerProtocol):
             return
         if stream.error is not None:
             self.logger.warning("Playback on %s stopped: %s", self.display_name, stream.error)
-        await self._stop_stream(teardown=True)
+        # a new stream can replace this one while the lock is awaited
+        await self._stop_stream(teardown=True, stream=stream)
         self.update_state()
 
     def _on_event(self, event: dict[str, Any]) -> None:

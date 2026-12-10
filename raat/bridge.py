@@ -533,8 +533,8 @@ class RaatBridgeManager(SendspinBridgeManagerBase[SendspinRaatBridge]):
     bridge_priority: ClassVar[int] = 15
 
     def qualifies(self, protocol: PlayerProtocol) -> bool:
-        """Return True for every RAAT endpoint."""
-        return isinstance(protocol, RaatPlayer)
+        """Return True for every RAAT endpoint that is available."""
+        return isinstance(protocol, RaatPlayer) and protocol.available
 
     def _own_client_id(self, protocol: PlayerProtocol) -> str | None:
         """Return the client id of the MAC address of the device, else of its endpoint id."""

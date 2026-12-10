@@ -70,6 +70,9 @@ class FakeEndpoint:
         self.keepalives = 0
         # starts to refuse, as a device does in a session that went bad
         self.refuse_starts = 0
+        # refuses our script, as firmware that only runs signed scripts does
+        self.refuse_script = False
+        self.load_scripts = 0
         self.port = 0
         self._server: asyncio.Server | None = None
         self._writer: asyncio.StreamWriter | None = None
@@ -145,11 +148,15 @@ class FakeEndpoint:
             (request_id,) = struct.unpack_from(">I", body)
             request = json.loads(body[4:])
             assert self._writer is not None
-            response = struct.pack(">IB", request_id, 1) + b'{"status": "Success"}'
+            is_load = request.get("request") == "load_script"
+            status = "InvalidCodeSignature" if is_load and self.refuse_script else "Success"
+            response = struct.pack(">IB", request_id, 1) + json.dumps({"status": status}).encode()
             self._writer.write(frame(LL_RESPONSE, response))
-            if request.get("request") == "load_script":
+            if is_load:
                 assert "raat.session.message_handlers" in request["script"]
-                self.emit({"evt": "loaded", "volume": self.volume})
+                self.load_scripts += 1
+                if not self.refuse_script:
+                    self.emit({"evt": "loaded", "volume": self.volume})
         elif frame_type == LL_KEEPALIVE:
             self.keepalives += 1
         elif frame_type == MSG_AUDIO:

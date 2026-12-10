@@ -3,6 +3,7 @@
 import asyncio
 import importlib
 from collections.abc import AsyncGenerator, Callable
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock
 
@@ -94,6 +95,45 @@ async def test_new_media_replaces_the_stream_that_plays(
         assert protocol.current_media is not None
         assert protocol.current_media.title == "Second"
         assert all(status["state"] != "stopped" for status in fake.statuses)
+    finally:
+        await fake.close()
+
+
+async def test_endpoint_that_refuses_the_script_is_unavailable(
+    mass: MusicAssistant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An endpoint that refuses our script is no output and has no bridge until it changes."""
+    fake = FakeEndpoint()
+    fake.refuse_script = True
+    await fake.start()
+    endpoint = Endpoint("fake-3", "127.0.0.1", fake.port, "Fake receiver", "Acme", "R1", "1")
+
+    async def discover(_local_ips: list[str], on_endpoint: Callable[[Endpoint], None]) -> None:
+        on_endpoint(endpoint)
+
+    module = importlib.import_module(f"music_assistant.providers.{DOMAIN}.provider")
+    monkeypatch.setattr(module, "discover", discover)
+    monkeypatch.setattr(module, "DISCOVERY_INTERVAL", 0.5)
+    try:
+        await mass.config.setup_provider(DOMAIN)
+        protocol = await _wait_for(lambda: mass.players.get_protocol("raat_fake-3"))
+        await _wait_for(lambda: protocol.player)
+        await _wait_for(lambda: not protocol.available, 2)
+        bridge_manager = protocol.provider.bridge_manager
+        await _wait_for(lambda: bridge_manager.get_bridge(protocol.protocol_id) is None, 2)
+        # later discovery rounds leave it alone
+        await asyncio.sleep(2)
+        assert fake.load_scripts == 1
+        assert not protocol.available
+        assert bridge_manager.get_bridge(protocol.protocol_id) is None
+
+        # other firmware, which runs the script
+        fake.refuse_script = False
+        endpoint = replace(endpoint, raat_version="2")
+        await _wait_for(lambda: protocol.device.connected, 5)
+        assert protocol.available
+        assert fake.load_scripts == 2
+        await _wait_for(lambda: bridge_manager.get_bridge(protocol.protocol_id) is not None, 5)
     finally:
         await fake.close()
 

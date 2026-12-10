@@ -45,6 +45,10 @@ class LinkError(Exception):
     """The endpoint refused a request or the connection is gone."""
 
 
+class ScriptRefusedError(LinkError):
+    """The endpoint does not run our script, as firmware that only runs signed scripts does."""
+
+
 def frame(frame_type: int, body: bytes) -> bytes:
     """
     Return an LL frame.
@@ -100,7 +104,8 @@ class RaatLink:
         Open the connection and load our script.
 
         :return: The event the script sends once it is loaded.
-        :raises LinkError: When the endpoint does not accept the script.
+        :raises ScriptRefusedError: When the endpoint refuses the script.
+        :raises LinkError: When the endpoint does not run the script.
         :raises OSError: When the connection cannot be made.
         """
         self._reader, self._writer = await asyncio.wait_for(
@@ -123,6 +128,8 @@ class RaatLink:
                 }
             )
             LOGGER.debug("load_script on %s: %s", self.host, result)
+            if (status := result.get("status")) != "Success":
+                raise ScriptRefusedError(f"The endpoint refuses the script: {status}")  # noqa: TRY301 - closes the link like any failure here
             try:
                 return await asyncio.wait_for(loaded, COMMAND_TIMEOUT)
             except TimeoutError as err:

@@ -25,7 +25,7 @@ from music_assistant.models.player_protocol import (
 )
 
 from .device import DEFAULT_FORMAT, RaatDevice
-from .link import LinkError
+from .link import LinkError, ScriptRefusedError
 from .stream import LocalStream
 
 if TYPE_CHECKING:
@@ -175,6 +175,8 @@ class RaatPlayer(PlayerProtocol):
         self._last_status = 0.0
         self._last_status_key: tuple[Any, ...] | None = None
         self._artwork_url: str | None = None
+        # the endpoint as it was when it refused our script
+        self._refused_endpoint: Endpoint | None = None
         self._remove_listener = self.device.add_listener(self._on_event)
         self.update_endpoint(endpoint)
 
@@ -209,12 +211,25 @@ class RaatPlayer(PlayerProtocol):
         self._attr_device_info = DeviceInfo(model=endpoint.model, manufacturer=endpoint.vendor)
         self._attr_device_info.add_identifier(IdentifierType.IP_ADDRESS, endpoint.host)
         self._attr_device_info.add_identifier(IdentifierType.UUID, endpoint.unique_id)
-        self._attr_available = True
+        # an endpoint that refused our script stays unavailable until it changes, as with new firmware
+        self._attr_available = endpoint != self._refused_endpoint
 
     async def connect(self) -> None:
         """Connect to the endpoint when not connected, and read its volume."""
+        if self.device.endpoint == self._refused_endpoint:
+            return
         try:
             await self.device.connect()
+        except ScriptRefusedError as err:
+            self.logger.warning(
+                "%s does not run unsigned scripts, so RAAT is not available on it: %s",
+                self.display_name,
+                err,
+            )
+            self._refused_endpoint = self.device.endpoint
+            self._attr_available = False
+            self.update_state()
+            return
         except (OSError, TimeoutError, LinkError) as err:
             self.logger.debug("Cannot connect to %s: %s", self.display_name, err)
             return

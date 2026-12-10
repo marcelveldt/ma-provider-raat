@@ -88,6 +88,7 @@ class RaatDevice:
         self._owner: object | None = None
         self._release: Callable[[], Awaitable[None]] | None = None
         self._last_active = 0.0
+        self._close_task: asyncio.Task[None] | None = None
 
     @property
     def connected(self) -> bool:
@@ -236,9 +237,11 @@ class RaatDevice:
         elif name in ("output_lost", "disconnected"):
             self.output = None
             if name == "output_lost":
-                # the device can have switched to another input
-                self._last_active = 0.0
                 self.logger.info("%s lost its output: %s", self.endpoint.name, event.get("reason"))
+                # the device can refuse every start of a session that lost its output, after it
+                # switched inputs; the next play starts a new one with the input selected again
+                self._last_active = 0.0
+                self._close_task = asyncio.get_running_loop().create_task(self.close())
         elif name == "control":
             self.logger.debug("%s control: %s", self.endpoint.name, event.get("args"))
         for listener in list(self._listeners):

@@ -310,6 +310,13 @@ async def test_bridge_sets_the_output_up_again_after_a_refused_start(
     await bridge.stop()
 
 
+async def test_lost_output_closes_the_session(fake: FakeEndpoint, device: RaatDevice) -> None:
+    """A device that lost its output gets a new session and asks for the input on the next play."""
+    fake.emit({"evt": "output_lost", "reason": "source_deselected"})
+    await _until(lambda: not device.connected)
+    assert device.input_switch_seconds > 0
+
+
 async def test_bridge_shows_what_plays(fake: FakeEndpoint, device: RaatDevice) -> None:
     """The device shows the artwork and the position of what the group plays."""
     fake.speed = 1.0

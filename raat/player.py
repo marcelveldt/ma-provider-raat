@@ -333,7 +333,8 @@ class RaatPlayer(PlayerProtocol):
 
     async def _on_started(self) -> None:
         """Tell the device it plays, right before the output starts: it only routes audio then."""
-        self._send_status(force=True, state="playing")
+        # the device shows its own artwork again after a setup of the output
+        self._send_status(force=True, state="playing", force_artwork=True)
 
     async def _on_output_taken(self) -> None:
         await self._stop_stream(teardown=False)
@@ -408,7 +409,9 @@ class RaatPlayer(PlayerProtocol):
         if (muted := state.get("mute")) is not None:
             self._attr_volume_muted = bool(muted)
 
-    def _send_status(self, *, force: bool = False, state: str | None = None) -> None:
+    def _send_status(
+        self, *, force: bool = False, state: str | None = None, force_artwork: bool = False
+    ) -> None:
         """Send the transport status: what plays and where, at most once a second unless forced."""
         if not self.device.connected or (stream := self._stream) is None:
             return
@@ -423,7 +426,7 @@ class RaatPlayer(PlayerProtocol):
             return
         self._last_status, self._last_status_key = now, key
         self.device.link.send_status(status_message(state, media, elapsed))
-        self.show_artwork(media)
+        self.show_artwork(media, force=force_artwork)
 
     async def _send_artwork(self, url: str) -> None:
         try:

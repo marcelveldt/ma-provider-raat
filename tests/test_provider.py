@@ -4,6 +4,7 @@ import asyncio
 import importlib
 from collections.abc import AsyncGenerator, Callable
 from typing import TYPE_CHECKING, Any
+from unittest.mock import MagicMock
 
 from music_assistant_models.enums import PlaybackState, ProviderTier
 from music_assistant_models.player import PlayerMedia
@@ -51,13 +52,17 @@ async def test_discovered_endpoint_plays(
 
         protocol.device.mark_active()
         monkeypatch.setattr(protocol, "_get_audio", _silence)
-        await protocol.play_media(PlayerMedia(uri="test", title="Test", duration=2))
+        monkeypatch.setattr(protocol, "show_artwork", MagicMock())
+        media = PlayerMedia(uri="test", title="Test", duration=2, image_url="http://image")
+        await protocol.play_media(media)
         assert protocol.playback_state == PlaybackState.PLAYING
         await _wait_for(lambda: protocol.playback_state == PlaybackState.IDLE, 20)
         assert fake.setups == [(44100, 16, 2)]
         assert fake.frames_at(fake.outputs[0]) == [(0, 2 * 44100)]
         assert any(status["state"] == "playing" for status in fake.statuses)
         assert fake.statuses[-1]["state"] == "stopped"
+        # the setup of the output shows the artwork of the device again
+        protocol.show_artwork.assert_any_call(media, force=True)
     finally:
         await fake.close()
 

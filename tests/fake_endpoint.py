@@ -181,7 +181,7 @@ class FakeEndpoint:
             self._halt()
             if self.refuse_starts > 0:
                 self.refuse_starts -= 1
-                self.emit({"evt": "started", "ok": False, "err": "INVALID_STATE"})
+                self.emit({"evt": "error", "cmd": name, "msg": "INVALID_STATE"})
                 return
             now = self.local_time()
             output.start_sample = int(args[0]) if args else output.paused_sample

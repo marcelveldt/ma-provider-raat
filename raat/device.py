@@ -214,13 +214,14 @@ class RaatDevice:
             command = f"start_at {sample} {at_ns}"
         else:
             command = "start" if sample is None else f"start {sample}"
-        reply = await self.link.command(command, "started")
-        if reply.get("ok") is False:
+        try:
+            await self.link.command(command, "started")
+        except LinkError:
             # the device can refuse every start of a session, after it switched inputs;
             # a new session with the input selected again recovers it
             self._last_active = 0.0
             await self.close()
-            raise LinkError(f"{self.endpoint.name} refused the start: {reply.get('err')}")
+            raise
 
     async def teardown(self) -> None:
         """Release the output of the device."""

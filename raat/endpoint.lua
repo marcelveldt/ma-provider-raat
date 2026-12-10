@@ -8,7 +8,8 @@
 --   type 2: audio: int64 BE stream sample index, followed by interleaved little-endian PCM
 --   type 3: artwork: "<mime> " followed by the image bytes
 -- Endpoint -> server
---   type 1: JSON event; "stats" every 200 ms carries the play head in stream samples
+--   type 1: JSON event; "stats" every 200 ms carries the play head in stream samples;
+--     "error" names the command that failed in "cmd"
 
 local uv = require("luv")
 
@@ -114,13 +115,10 @@ local function volume_state()
   return nil
 end
 
--- returns false with the error when the device refuses the start
 local function start(from, at)
-  local ok, err = pcall(raat.output.start, state.token, at, from, state.stream)
-  if not ok then return false, tostring(err) end
+  raat.output.start(state.token, at, from, state.stream)
   state.start_sample = from
   state.start_time = at
-  return true
 end
 
 local commands = {}
@@ -167,8 +165,8 @@ function commands.start(sample)
   local now = raat.output.get_local_time(state.token)
   local at = now + (raat.output.get_output_delay(state.token) or 0) + START_MARGIN_NS
   local from = math.tointeger(tonumber(sample)) or state.paused_sample
-  local ok, err = start(from, at)
-  emit({ evt = "started", ok = ok, err = err, sample = from, start_time = at, local_time = now })
+  start(from, at)
+  emit({ evt = "started", sample = from, start_time = at, local_time = now })
 end
 
 function commands.start_at(sample, at)
@@ -176,8 +174,8 @@ function commands.start_at(sample, at)
   local now = raat.output.get_local_time(state.token)
   local from = math.tointeger(tonumber(sample))
   local when = math.tointeger(tonumber(at))
-  local ok, err = start(from, when)
-  emit({ evt = "started", ok = ok, err = err, sample = from, start_time = when, local_time = now })
+  start(from, when)
+  emit({ evt = "started", sample = from, start_time = when, local_time = now })
 end
 
 function commands.pause()
@@ -247,6 +245,7 @@ end
 
 table.insert(raat.session.message_handlers, function(mtype, body)
   if type(body) ~= "string" then body = body:get_string(0, body:length()) end
+  local cmd
   local ok, err = pcall(function()
     if mtype == 2 then
       on_audio(body)
@@ -257,12 +256,13 @@ table.insert(raat.session.message_handlers, function(mtype, body)
     else
       local args = {}
       for word in body:gmatch("%S+") do args[#args + 1] = word end
-      local fn = commands[args[1]]
-      if not fn then error("unknown command " .. tostring(args[1])) end
+      cmd = args[1]
+      local fn = commands[cmd]
+      if not fn then error("unknown command " .. tostring(cmd)) end
       fn(table.unpack(args, 2))
     end
   end)
-  if not ok then emit({ evt = "error", where = "message " .. mtype, msg = tostring(err) }) end
+  if not ok then emit({ evt = "error", where = "message " .. mtype, cmd = cmd, msg = tostring(err) }) end
 end)
 
 table.insert(raat.volume.state_change_handlers, function()

@@ -86,6 +86,8 @@ class RaatLink:
         self._requests: dict[int, asyncio.Future[dict[str, Any]]] = {}
         # the replies awaited per event name, oldest first
         self._waiters: dict[str, deque[asyncio.Future[dict[str, Any]]]] = {}
+        # command name -> the event that answers it, to fail its waiter when the command fails
+        self._replies: dict[str, str] = {}
         self._closed = asyncio.Event()
 
     @property
@@ -173,10 +175,12 @@ class RaatLink:
         :param reply: The name of the event that answers it.
         :param timeout: Seconds to wait for the reply.
         :return: The reply, empty without one.
+        :raises LinkError: When the command fails on the endpoint.
         """
         if reply is None:
             self._send(MSG_COMMAND, text.encode())
             return {}
+        self._replies[text.split(maxsplit=1)[0]] = reply
         waiter = self._expect(reply)
         self._send(MSG_COMMAND, text.encode())
         try:
@@ -250,15 +254,25 @@ class RaatLink:
             LOGGER.debug("Unreadable message of type %s from %s", frame_type, self.host)
             return
         name = event.get("evt")
-        waiters = self._waiters.get(name) if isinstance(name, str) else None
+        if isinstance(name, str):
+            self._answer(name, event)
+        if name == "error":
+            LOGGER.warning("RAAT endpoint %s reported an error: %s", self.host, event)
+            if (reply := self._replies.get(event.get("cmd"))) is not None:
+                self._answer(reply, LinkError(str(event.get("msg"))))
+        self._on_event(event)
+
+    def _answer(self, event: str, result: dict[str, Any] | Exception) -> None:
+        """Hand an event, or the failure of the command that expects it, to its oldest waiter."""
+        waiters = self._waiters.get(event)
         while waiters:
             future = waiters.popleft()
             if not future.done():
-                future.set_result(event)
-                break
-        if name == "error":
-            LOGGER.warning("RAAT endpoint %s reported an error: %s", self.host, event)
-        self._on_event(event)
+                if isinstance(result, Exception):
+                    future.set_exception(result)
+                else:
+                    future.set_result(result)
+                return
 
     async def _read_loop(self) -> None:
         assert self._reader is not None

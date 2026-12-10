@@ -146,7 +146,7 @@ class LocalStream:
         """Play on from where the output was held."""
         self.paused = False
         await self._on_started()
-        await self.device.link.command("start", "started")
+        await self.device.start()
 
     async def _run(self) -> None:
         media = self._first
@@ -244,7 +244,7 @@ class LocalStream:
 
     async def _start(self, sample: int) -> None:
         await self._on_started()
-        await self.device.link.command(f"start {sample}", "started")
+        await self.device.start(sample)
         self.device.mark_active()
         self._started = True
 

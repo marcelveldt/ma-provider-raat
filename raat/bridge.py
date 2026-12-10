@@ -448,7 +448,7 @@ class SendspinRaatBridge:
                     due_ns, packed_pcm(chunk.data, self.format.bit_depth)
                 )
                 link.send_audio(sample, data)
-                await link.command(f"start_at {timeline.sample} {timeline.device_ns}", "started")
+                await self.device.start(timeline.sample, timeline.device_ns)
                 self.device.mark_active()
                 self.logger.debug(
                     "Started %s %.0f ms ahead", self.protocol.display_name, (due_ns - now_ns) / 1e6

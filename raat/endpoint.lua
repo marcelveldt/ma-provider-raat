@@ -114,10 +114,13 @@ local function volume_state()
   return nil
 end
 
+-- returns false with the error when the device refuses the start
 local function start(from, at)
-  raat.output.start(state.token, at, from, state.stream)
+  local ok, err = pcall(raat.output.start, state.token, at, from, state.stream)
+  if not ok then return false, tostring(err) end
   state.start_sample = from
   state.start_time = at
+  return true
 end
 
 local commands = {}
@@ -164,8 +167,8 @@ function commands.start(sample)
   local now = raat.output.get_local_time(state.token)
   local at = now + (raat.output.get_output_delay(state.token) or 0) + START_MARGIN_NS
   local from = math.tointeger(tonumber(sample)) or state.paused_sample
-  start(from, at)
-  emit({ evt = "started", sample = from, start_time = at, local_time = now })
+  local ok, err = start(from, at)
+  emit({ evt = "started", ok = ok, err = err, sample = from, start_time = at, local_time = now })
 end
 
 function commands.start_at(sample, at)
@@ -173,8 +176,8 @@ function commands.start_at(sample, at)
   local now = raat.output.get_local_time(state.token)
   local from = math.tointeger(tonumber(sample))
   local when = math.tointeger(tonumber(at))
-  start(from, when)
-  emit({ evt = "started", sample = from, start_time = when, local_time = now })
+  local ok, err = start(from, when)
+  emit({ evt = "started", ok = ok, err = err, sample = from, start_time = when, local_time = now })
 end
 
 function commands.pause()

@@ -202,6 +202,26 @@ class RaatDevice:
         self.output = pcm_format
         self.output_delay_ns = int(reply.get("delay") or 0)
 
+    async def start(self, sample: int | None = None, at_ns: int | None = None) -> None:
+        """
+        Start the output.
+
+        :param sample: The stream sample to start from; where it rests without one.
+        :param at_ns: The device time to start at; as soon as it can without one.
+        :raises LinkError: When the device refuses the start; the connection is closed then.
+        """
+        if at_ns is not None:
+            command = f"start_at {sample} {at_ns}"
+        else:
+            command = "start" if sample is None else f"start {sample}"
+        reply = await self.link.command(command, "started")
+        if reply.get("ok") is False:
+            # the device can refuse every start of a session, after it switched inputs;
+            # a new session with the input selected again recovers it
+            self._last_active = 0.0
+            await self.close()
+            raise LinkError(f"{self.endpoint.name} refused the start: {reply.get('err')}")
+
     async def teardown(self) -> None:
         """Release the output of the device."""
         self.output = None
@@ -215,6 +235,8 @@ class RaatDevice:
         elif name in ("output_lost", "disconnected"):
             self.output = None
             if name == "output_lost":
+                # the device can have switched to another input
+                self._last_active = 0.0
                 self.logger.info("%s lost its output: %s", self.endpoint.name, event.get("reason"))
         elif name == "control":
             self.logger.debug("%s control: %s", self.endpoint.name, event.get("args"))

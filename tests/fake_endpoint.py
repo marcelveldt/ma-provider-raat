@@ -68,6 +68,8 @@ class FakeEndpoint:
         self.outputs: list[Output] = []
         self.volume = {"type": "number", "min": 0, "max": 99, "step": 1, "value": 20, "mute": False}
         self.keepalives = 0
+        # starts to refuse, as a device does in a session that went bad
+        self.refuse_starts = 0
         self.port = 0
         self._server: asyncio.Server | None = None
         self._writer: asyncio.StreamWriter | None = None
@@ -125,6 +127,10 @@ class FakeEndpoint:
         return merged
 
     async def _serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        # a new session starts without an output
+        self.output = None
+        if self._stats_task:
+            self._stats_task.cancel()
         self._writer = writer
         self._stats_task = asyncio.create_task(self._stats())
         with suppress(asyncio.IncompleteReadError, ConnectionError):
@@ -155,7 +161,7 @@ class FakeEndpoint:
         elif frame_type == MSG_COMMAND:
             self._command(body.decode())
 
-    def _command(self, text: str) -> None:  # noqa: C901 - one branch per command
+    def _command(self, text: str) -> None:  # noqa: C901, PLR0912 - one branch per command
         if text.startswith("status "):
             self.statuses.append(json.loads(text[7:]))
             return
@@ -173,6 +179,10 @@ class FakeEndpoint:
         elif name in ("start", "start_at"):
             assert output is not None
             self._halt()
+            if self.refuse_starts > 0:
+                self.refuse_starts -= 1
+                self.emit({"evt": "started", "ok": False, "err": "INVALID_STATE"})
+                return
             now = self.local_time()
             output.start_sample = int(args[0]) if args else output.paused_sample
             output.start_ns = int(args[1]) if name == "start_at" else now + OUTPUT_DELAY_NS

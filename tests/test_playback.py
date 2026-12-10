@@ -275,6 +275,41 @@ async def test_bridge_writes_no_further_ahead_than_its_window(
     await bridge.stop()
 
 
+async def test_bridge_sets_the_output_up_again_after_a_refused_start(
+    fake: FakeEndpoint, device: RaatDevice, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A start the device refuses makes the bridge start a new session and ask for the input."""
+    monkeypatch.setattr(device_module, "INPUT_SWITCH_SECONDS", 0.05)
+    fake.speed = 1.0
+    fake.refuse_starts = 1
+    provider = MagicMock()
+    provider.logger = logging.getLogger("test")
+    protocol = MagicMock()
+    protocol.protocol_id = "raat_id"
+    protocol.device = device
+    protocol.player = None
+    server = MagicMock()
+    server.clock.now_us = lambda: time.monotonic_ns() // 1000
+    bridge = SendspinRaatBridge(provider, protocol, server)
+    bridge.format = PcmFormat(44100, 16)
+    bridge._on_stream_start(MagicMock())  # noqa: SLF001 - what Sendspin calls
+    first_us = server.clock.now_us() + 3_000_000
+    for index in range(50):
+        bridge._on_audio_chunk(  # noqa: SLF001 - what Sendspin calls
+            AudioChunk(
+                data=bytes(4410 * 4),
+                timestamp_us=first_us + index * 100_000,
+                duration_us=100_000,
+                byte_count=4410 * 4,
+            )
+        )
+    await _until(lambda: len(fake.outputs) == 2 and bool(fake.outputs[1].writes))
+    assert fake.commands.count("select_source") == 1
+    assert fake.commands.index("select_source") > fake.commands.index("setup 44100 16 2")
+    assert fake.outputs[1].start_ns is not None
+    await bridge.stop()
+
+
 async def test_bridge_shows_what_plays(fake: FakeEndpoint, device: RaatDevice) -> None:
     """The device shows the artwork and the position of what the group plays."""
     fake.speed = 1.0

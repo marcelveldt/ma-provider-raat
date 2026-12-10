@@ -275,18 +275,23 @@ async def test_bridge_writes_no_further_ahead_than_its_window(
     await bridge.stop()
 
 
-async def test_bridge_shows_the_artwork_of_what_plays(
-    fake: FakeEndpoint, device: RaatDevice
-) -> None:
-    """The device shows the artwork of what the group plays once its output is ready."""
+async def test_bridge_shows_what_plays(fake: FakeEndpoint, device: RaatDevice) -> None:
+    """The device shows the artwork and the position of what the group plays."""
     fake.speed = 1.0
     provider = MagicMock()
     provider.logger = logging.getLogger("test")
-    media = PlayerMedia(uri="a", title="A", image_url="http://image")
+    media = PlayerMedia(
+        uri="a",
+        title="A",
+        image_url="http://image",
+        elapsed_time=12.0,
+        elapsed_time_last_updated=time.time(),
+    )
     protocol = MagicMock()
     protocol.protocol_id = "raat_id"
     protocol.device = device
-    protocol.player = SimpleNamespace(current_media=media, corrected_elapsed_time=0.0)
+    # the elapsed time of a group runs on over all the media it played
+    protocol.player = SimpleNamespace(current_media=media, corrected_elapsed_time=385.0)
     server = MagicMock()
     server.clock.now_us = lambda: time.monotonic_ns() // 1000
     bridge = SendspinRaatBridge(provider, protocol, server)
@@ -302,6 +307,7 @@ async def test_bridge_shows_the_artwork_of_what_plays(
     )
     await _until(lambda: bool(fake.outputs and fake.outputs[0].writes))
     protocol.show_artwork.assert_any_call(media, force=True)
+    assert fake.statuses[-1]["seek"] == 12
     await bridge.stop()
 
 

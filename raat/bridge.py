@@ -16,6 +16,7 @@ Sendspin PushStream -> BridgePlayerRole.on_audio_chunk -> placement -> RAAT stre
 from __future__ import annotations
 
 import asyncio
+import time
 from collections import deque
 from contextlib import suppress
 from typing import TYPE_CHECKING, Any, ClassVar, cast
@@ -44,6 +45,7 @@ from .player import RaatPlayer, status_message
 if TYPE_CHECKING:
     from aiosendspin.server import ExternalStreamStartRequest, SendspinClient, SendspinServer
     from aiosendspin.server.roles import AudioChunk
+    from music_assistant_models.player import PlayerMedia
 
     from music_assistant.models.player_protocol import PlayerProtocol
     from music_assistant.providers.sendspin.provider import SendspinProvider
@@ -87,6 +89,19 @@ def bridge_format(supported: list[tuple[int, int, int]]) -> PcmFormat:
             return PcmFormat(rate, bits)
     rate, bits = min(stereo)
     return PcmFormat(rate, bits)
+
+
+def media_elapsed(media: PlayerMedia) -> float | None:
+    """
+    Return how far a media has played now, in seconds, when the media reports it.
+
+    :param media: What a player plays.
+    """
+    if media.elapsed_time is None:
+        return None
+    if media.elapsed_time_last_updated is None:
+        return media.elapsed_time
+    return media.elapsed_time + max(0.0, time.time() - media.elapsed_time_last_updated)
 
 
 def packed_pcm(data: bytes, bit_depth: int) -> bytes:
@@ -137,6 +152,8 @@ class SendspinRaatBridge:
         self._clock_task: asyncio.Task[None] | None = None
         self._tasks: set[asyncio.Task[None]] = set()
         self._teardown_timer = f"raat_bridge_teardown_{protocol.protocol_id}"
+        # the uri of the media the device shows
+        self._shown_uri: str | None = None
         self._remove_listener = self.device.add_listener(self._on_device_event)
 
     @property
@@ -469,7 +486,7 @@ class SendspinRaatBridge:
             with suppress(TimeoutError, LinkError):
                 await self._read_clock()
             status_due += CLOCK_INTERVAL
-            if status_due >= STATUS_INTERVAL:
+            if status_due >= STATUS_INTERVAL or self._current_uri() != self._shown_uri:
                 status_due = 0.0
                 self._send_status()
 
@@ -487,9 +504,18 @@ class SendspinRaatBridge:
             return
         player = self.protocol.player
         media = player.current_media if player is not None else None
-        elapsed = (player.corrected_elapsed_time or 0.0) if player is not None else 0.0
+        # the elapsed time of a group player can run on over all the media it played
+        elapsed = media_elapsed(media) if media is not None else None
+        if elapsed is None:
+            elapsed = (player.corrected_elapsed_time or 0.0) if player is not None else 0.0
         self.device.link.send_status(status_message("playing", media, elapsed))
+        self._shown_uri = media.uri if media is not None else None
         self.protocol.show_artwork(media, force=force_artwork)
+
+    def _current_uri(self) -> str | None:
+        player = self.protocol.player
+        media = player.current_media if player is not None else None
+        return media.uri if media is not None else None
 
     def _run(self, coro: Any) -> asyncio.Task[None]:
         task: asyncio.Task[None] = asyncio.create_task(coro)

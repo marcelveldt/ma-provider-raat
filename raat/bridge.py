@@ -527,10 +527,10 @@ class SendspinRaatBridge:
 class RaatBridgeManager(SendspinBridgeManagerBase[SendspinRaatBridge]):
     """Manages the Sendspin bridges of the RAAT endpoints."""
 
-    # before AirPlay (20) and Chromecast (30): the endpoint places every sample on its own
-    # clock and plays the audio as it is, so it carries the Sendspin output of a device that
-    # also has those
-    bridge_priority: ClassVar[int] = 15
+    # before Squeezelite (10), AirPlay (20) and Chromecast (30): the endpoint places every
+    # sample on its own clock and plays the audio as it is, so it carries the Sendspin output
+    # of a device that also has those
+    bridge_priority: ClassVar[int] = 5
 
     def qualifies(self, protocol: PlayerProtocol) -> bool:
         """Return True for every RAAT endpoint that is available."""

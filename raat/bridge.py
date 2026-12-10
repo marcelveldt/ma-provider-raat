@@ -371,7 +371,7 @@ class SendspinRaatBridge:
         # some devices start their clock again with a setup
         self.clock.reset()
         self._needs_flush = False
-        self._send_status()
+        self._send_status(force_artwork=True)
         for _ in range(CLOCK_FAST_READINGS):
             await self._read_clock()
             await asyncio.sleep(CLOCK_FAST_INTERVAL)
@@ -481,7 +481,7 @@ class SendspinRaatBridge:
         if (device_ns := reply.get("local_time")) is not None:
             self.clock.add(ClockSample(sent_us, received_us, int(device_ns)))
 
-    def _send_status(self) -> None:
+    def _send_status(self, *, force_artwork: bool = False) -> None:
         """Show what the group plays on the device."""
         if not self.device.connected:
             return
@@ -489,6 +489,7 @@ class SendspinRaatBridge:
         media = player.current_media if player is not None else None
         elapsed = (player.corrected_elapsed_time or 0.0) if player is not None else 0.0
         self.device.link.send_status(status_message("playing", media, elapsed))
+        self.protocol.show_artwork(media, force=force_artwork)
 
     def _run(self, coro: Any) -> asyncio.Task[None]:
         task: asyncio.Task[None] = asyncio.create_task(coro)

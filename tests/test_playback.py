@@ -275,6 +275,36 @@ async def test_bridge_writes_no_further_ahead_than_its_window(
     await bridge.stop()
 
 
+async def test_bridge_shows_the_artwork_of_what_plays(
+    fake: FakeEndpoint, device: RaatDevice
+) -> None:
+    """The device shows the artwork of what the group plays once its output is ready."""
+    fake.speed = 1.0
+    provider = MagicMock()
+    provider.logger = logging.getLogger("test")
+    media = PlayerMedia(uri="a", title="A", image_url="http://image")
+    protocol = MagicMock()
+    protocol.protocol_id = "raat_id"
+    protocol.device = device
+    protocol.player = SimpleNamespace(current_media=media, corrected_elapsed_time=0.0)
+    server = MagicMock()
+    server.clock.now_us = lambda: time.monotonic_ns() // 1000
+    bridge = SendspinRaatBridge(provider, protocol, server)
+    bridge.format = PcmFormat(44100, 16)
+    bridge._on_stream_start(MagicMock())  # noqa: SLF001 - what Sendspin calls
+    bridge._on_audio_chunk(  # noqa: SLF001 - what Sendspin calls
+        AudioChunk(
+            data=bytes(4410 * 4),
+            timestamp_us=server.clock.now_us() + 2_000_000,
+            duration_us=100_000,
+            byte_count=4410 * 4,
+        )
+    )
+    await _until(lambda: bool(fake.outputs and fake.outputs[0].writes))
+    protocol.show_artwork.assert_any_call(media, force=True)
+    await bridge.stop()
+
+
 async def _until(check: Callable[[], bool], timeout: float = 10) -> None:
     """Wait until a check holds."""
     async with asyncio.timeout(timeout):

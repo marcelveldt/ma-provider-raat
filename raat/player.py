@@ -302,6 +302,19 @@ class RaatPlayer(PlayerProtocol):
             await self._stop_stream(teardown=False)
             self.update_state()
 
+    def show_artwork(self, media: PlayerMedia | None, *, force: bool = False) -> None:
+        """
+        Show the artwork of a media on the device.
+
+        :param media: What plays.
+        :param force: Also send it when the device shows it already.
+        """
+        if media is None or not media.image_url:
+            return
+        if force or media.image_url != self._artwork_url:
+            self._artwork_url = media.image_url
+            self.mass.create_task(self._send_artwork(media.image_url))
+
     async def _ensure_connected(self) -> None:
         if not self.device.connected:
             try:
@@ -410,9 +423,7 @@ class RaatPlayer(PlayerProtocol):
             return
         self._last_status, self._last_status_key = now, key
         self.device.link.send_status(status_message(state, media, elapsed))
-        if media is not None and media.image_url and media.image_url != self._artwork_url:
-            self._artwork_url = media.image_url
-            self.mass.create_task(self._send_artwork(media.image_url))
+        self.show_artwork(media)
 
     async def _send_artwork(self, url: str) -> None:
         try:

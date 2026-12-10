@@ -59,6 +59,8 @@ local state = {
   start_time = nil,
   -- the stream sample the play head rests on while not playing
   paused_sample = 0,
+  -- the stream sample after the last audio written
+  write_end = 0,
 }
 
 local function play_head()
@@ -143,6 +145,7 @@ function commands.setup(rate, bits, channels)
         state.frame_bytes = format.channels * format.bits_per_sample // 8
         state.stream = stream.new(format, format.sample_rate * STREAM_SECONDS)
         state.paused_sample = 0
+        state.write_end = 0
         start_stats_timer()
         emit({ evt = "setup", ok = true, delay = raat.output.get_output_delay(state.token) })
       else
@@ -181,7 +184,9 @@ end
 
 function commands.flush()
   halt()
-  if state.stream then state.stream:clear() end
+  -- the next start goes on after all audio written: the device hangs when it plays on
+  -- from rewritten samples into older ones
+  state.paused_sample = math.max(state.paused_sample, state.write_end)
   emit({ evt = "flushed", sample = state.paused_sample })
 end
 
@@ -227,6 +232,7 @@ local function on_audio(body)
     error("audio at sample " .. sample .. " is beyond the stream")
   end
   state.stream:write_chmap(sample, 0.0, 0.0, buffer.new(pcm), frames, -1)
+  state.write_end = math.max(state.write_end, sample + frames)
 end
 
 local function on_artwork(body)

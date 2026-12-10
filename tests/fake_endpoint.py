@@ -182,6 +182,9 @@ class FakeEndpoint:
             self.emit({"evt": "paused", "sample": output.paused_sample if output else 0})
         elif name == "flush":
             self._halt()
+            if output is not None:
+                ends = (sample + frames for sample, frames in output.writes)
+                output.paused_sample = max([output.paused_sample, *ends])
             self.emit({"evt": "flushed", "sample": output.paused_sample if output else 0})
         elif name == "volume":
             self.volume["value"] = float(args[0])

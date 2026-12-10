@@ -168,13 +168,14 @@ async def test_new_media_in_the_same_format_flushes(fake: FakeEndpoint, device: 
     first.start()
     await _until(lambda: first.playing and first.play_head > 4410)
     await first.stop()
+    written = max(sample + frames for sample, frames in fake.outputs[0].writes)
     second = _stream(mass, device, _media("b", 0.5))
     second.start()
     await _until(lambda: bool(second.segments))
     assert fake.setups == [(44100, 16, 2)]
     assert "flush" in fake.commands
-    # the stream goes on from where the output was flushed
-    assert second.segments[0].start > 0
+    # the stream goes on after all audio written before
+    assert second.segments[0].start == written
     await second.stop()
 
 

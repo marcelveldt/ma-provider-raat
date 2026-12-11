@@ -54,17 +54,18 @@ if TYPE_CHECKING:
 
 # the formats a bridge asks Sendspin for, best first, as far as the endpoint takes them
 BRIDGE_FORMATS = ((44100, 24), (48000, 24), (44100, 16), (48000, 16))
-# how far ahead of its time Sendspin delivers the first chunk: with a set up output, and
-# for an output that is set up first (some devices also switch their input then)
-WARM_START_LEAD_MS = 1500
+# how far ahead of its time Sendspin delivers the first chunk: with a set up output, the
+# output delay plus WARM_LEAD_MARGIN_MS; else the setup, clock readings and output delay
+# take SETUP_START_LEAD_MS, plus the input switch on a device that was quiet for a while
+SETUP_START_LEAD_MS = 2000
 COLD_START_LEAD_MS = 6500
 MIN_BUFFER_MS = 1000
 # how far ahead of now audio is written: devices choke on large bursts
 WRITE_AHEAD_NS = 3_000_000_000
 # the time a start gets on top of the output delay of the device
 START_MARGIN_NS = 50_000_000
-# a clear of the audio ahead must be this much further ahead than the output delay
-REPLACE_MARGIN_MS = 300
+# a warm start or a clear of audio ahead must be this much further ahead than the output delay
+WARM_LEAD_MARGIN_MS = 300
 # clock readings: quickly after a setup, then once a second
 CLOCK_FAST_READINGS = 5
 CLOCK_FAST_INTERVAL = 0.1
@@ -214,7 +215,7 @@ class SendspinRaatBridge:
                 initial_volume=self.protocol.volume_level or 25,
                 initial_muted=bool(self.protocol.volume_muted),
             )
-            self._role.take_timed_clears(self._on_stream_clear_from, self._replace_lead_ms)
+            self._role.take_timed_clears(self._on_stream_clear_from, self._warm_lead_ms)
             self._role.setup_audio_requirements(
                 self.format.sample_rate, self.format.bit_depth, self.format.channels
             )
@@ -242,12 +243,14 @@ class SendspinRaatBridge:
     def _on_stream_start(self, request: ExternalStreamStartRequest) -> None:
         """Get the output ready for a stream Sendspin starts."""
         self.mass.cancel_timer(self._teardown_timer)
-        warm = self._ready and self.device.output == self.format and self.device.connected
+        if self._ready and self.device.output == self.format and self.device.connected:
+            lead_ms = self._warm_lead_ms()
+        elif self.device.input_switch_seconds == 0:
+            lead_ms = SETUP_START_LEAD_MS
+        else:
+            lead_ms = COLD_START_LEAD_MS
         if self._role is not None:
-            self._role.set_timing(
-                required_lead_time_ms=WARM_START_LEAD_MS if warm else COLD_START_LEAD_MS,
-                min_buffer_ms=MIN_BUFFER_MS,
-            )
+            self._role.set_timing(required_lead_time_ms=lead_ms, min_buffer_ms=MIN_BUFFER_MS)
         self._pending.clear()
         if self._streaming:
             self._needs_flush = True
@@ -284,8 +287,8 @@ class SendspinRaatBridge:
         self._clear_from_us = from_us
         self._wake.set()
 
-    def _replace_lead_ms(self) -> int:
-        return self.device.output_delay_ns // 1_000_000 + REPLACE_MARGIN_MS
+    def _warm_lead_ms(self) -> int:
+        return self.device.output_delay_ns // 1_000_000 + WARM_LEAD_MARGIN_MS
 
     def _on_stream_end(self) -> None:
         """Let the output play out what it holds, and release it some time after."""

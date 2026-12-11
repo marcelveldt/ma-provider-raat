@@ -242,6 +242,8 @@ class RaatDevice:
                 # switched inputs; the next play starts a new one with the input selected again
                 self._last_active = 0.0
                 self._close_task = asyncio.get_running_loop().create_task(self.close())
+        elif name == "stats" and event.get("playing"):
+            self.mark_active()
         elif name == "control":
             self.logger.debug("%s control: %s", self.endpoint.name, event.get("args"))
         for listener in list(self._listeners):

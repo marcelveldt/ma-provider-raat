@@ -411,8 +411,6 @@ class RaatPlayer(PlayerProtocol):
         self._attr_elapsed_time_last_updated = time.time()
         if not stream.paused:
             self._attr_playback_state = PlaybackState.PLAYING
-            if playing:
-                self.device.mark_active()
         self._send_status(force=changed)
         self.update_state()
 

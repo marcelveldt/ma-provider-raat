@@ -381,8 +381,8 @@ class SendspinRaatBridge:
         if (wait := self.device.input_switch_seconds) > 0:
             await self.device.select_source()
             self._send_status()
-            self.device.mark_active()
             await asyncio.sleep(wait)
+            self.device.mark_active()
         if self.device.output != self.format:
             await self.device.setup(self.format)
             self._base_sample = 0

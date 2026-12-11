@@ -17,7 +17,7 @@ from raat.bridge import SendspinRaatBridge
 from raat.device import PcmFormat, RaatDevice
 from raat.sood import Endpoint
 from raat.stream import LocalStream
-from tests.fake_endpoint import FakeEndpoint
+from tests.fake_endpoint import OUTPUT_DELAY_NS, FakeEndpoint
 
 if TYPE_CHECKING:
     from music_assistant_models.media_items import AudioFormat
@@ -308,6 +308,64 @@ async def test_bridge_sets_the_output_up_again_after_a_refused_start(
     assert fake.commands.index("select_source") > fake.commands.index("setup 44100 16 2")
     assert fake.outputs[1].start_ns is not None
     await bridge.stop()
+
+
+async def test_bridge_asks_the_lead_its_start_needs(device: RaatDevice) -> None:
+    """A start asks a lead for the setup, or for the output delay once the output is set up."""
+    provider = MagicMock()
+    provider.logger = logging.getLogger("test")
+    protocol = MagicMock()
+    protocol.protocol_id = "raat_id"
+    protocol.device = device
+    protocol.player = None
+    server = MagicMock()
+    server.clock.now_us = lambda: time.monotonic_ns() // 1000
+    bridge = SendspinRaatBridge(provider, protocol, server)
+    bridge.format = PcmFormat(44100, 16)
+    bridge._role = role = MagicMock()  # noqa: SLF001 - the role Sendspin gives
+    bridge._on_stream_start(MagicMock())  # noqa: SLF001 - what Sendspin calls
+    assert role.set_timing.call_args.kwargs["required_lead_time_ms"] == 2000
+    await _until(lambda: bridge._ready)  # noqa: SLF001 - the output is set up
+    bridge._on_stream_start(MagicMock())  # noqa: SLF001 - what Sendspin calls
+    assert (
+        role.set_timing.call_args.kwargs["required_lead_time_ms"]
+        == OUTPUT_DELAY_NS // 1_000_000 + 300
+    )
+    await bridge.stop()
+
+
+async def test_bridge_asks_a_long_lead_for_an_input_switch(
+    fake: FakeEndpoint, device: RaatDevice, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A start on a device that was quiet for a while asks a lead for the input switch too."""
+    monkeypatch.setattr(device_module, "INPUT_KEPT_SECONDS", 1.0)
+    monkeypatch.setattr(device_module, "INPUT_SWITCH_SECONDS", 1.0)
+    device._last_active = 0.0  # noqa: SLF001 - quiet for a while
+    provider = MagicMock()
+    provider.logger = logging.getLogger("test")
+    protocol = MagicMock()
+    protocol.protocol_id = "raat_id"
+    protocol.device = device
+    protocol.player = None
+    bridge = SendspinRaatBridge(provider, protocol, MagicMock())
+    bridge.format = PcmFormat(44100, 16)
+    bridge._role = role = MagicMock()  # noqa: SLF001 - the role Sendspin gives
+    bridge._on_stream_start(MagicMock())  # noqa: SLF001 - what Sendspin calls
+    assert role.set_timing.call_args.kwargs["required_lead_time_ms"] == 6500
+    # a start during the input switch still waits for it
+    await _until(lambda: "select_source" in fake.commands)
+    bridge._on_stream_start(MagicMock())  # noqa: SLF001 - what Sendspin calls
+    assert role.set_timing.call_args.kwargs["required_lead_time_ms"] == 6500
+    await bridge.stop()
+
+
+async def test_playing_output_keeps_the_input(device: RaatDevice) -> None:
+    """An output that plays keeps the input of the device, however long ago it started."""
+    device._last_active = 0.0  # noqa: SLF001 - quiet for a while
+    assert device.input_switch_seconds > 0
+    await device.setup(PcmFormat(44100, 16))
+    await device.start()
+    await _until(lambda: device.input_switch_seconds == 0)
 
 
 async def test_lost_output_closes_the_session(fake: FakeEndpoint, device: RaatDevice) -> None:

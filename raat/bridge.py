@@ -56,7 +56,8 @@ if TYPE_CHECKING:
 BRIDGE_FORMATS = ((44100, 24), (48000, 24), (44100, 16), (48000, 16))
 # how far ahead of its time Sendspin delivers the first chunk: with a set up output, the
 # output delay plus WARM_LEAD_MARGIN_MS; else the setup, clock readings and output delay
-# take SETUP_START_LEAD_MS, plus the input switch on a device that was quiet for a while
+# take SETUP_START_LEAD_MS, plus the input switch on a device that was quiet for a while;
+# once the output plays, the output delay plus WARM_LEAD_MARGIN_MS again
 SETUP_START_LEAD_MS = 2000
 COLD_START_LEAD_MS = 6500
 MIN_BUFFER_MS = 1000
@@ -249,8 +250,7 @@ class SendspinRaatBridge:
             lead_ms = SETUP_START_LEAD_MS
         else:
             lead_ms = COLD_START_LEAD_MS
-        if self._role is not None:
-            self._role.set_timing(required_lead_time_ms=lead_ms, min_buffer_ms=MIN_BUFFER_MS)
+        self._set_lead(lead_ms)
         self._pending.clear()
         if self._streaming:
             self._needs_flush = True
@@ -289,6 +289,11 @@ class SendspinRaatBridge:
 
     def _warm_lead_ms(self) -> int:
         return self.device.output_delay_ns // 1_000_000 + WARM_LEAD_MARGIN_MS
+
+    def _set_lead(self, lead_ms: int) -> None:
+        """Ask Sendspin to deliver audio this far ahead of its time, in ms."""
+        if self._role is not None:
+            self._role.set_timing(required_lead_time_ms=lead_ms, min_buffer_ms=MIN_BUFFER_MS)
 
     def _on_stream_end(self) -> None:
         """Let the output play out what it holds, and release it some time after."""
@@ -453,6 +458,9 @@ class SendspinRaatBridge:
                 link.send_audio(sample, data)
                 await self.device.start(timeline.sample, timeline.device_ns)
                 self.device.mark_active()
+                # a lower lead only brings the chunks to come closer to now; a higher one
+                # would move the timeline of the whole group, so it waits for the next stream
+                self._set_lead(self._warm_lead_ms())
                 self.logger.debug(
                     "Started %s %.0f ms ahead", self.protocol.display_name, (due_ns - now_ns) / 1e6
                 )

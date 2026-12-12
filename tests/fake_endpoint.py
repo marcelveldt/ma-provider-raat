@@ -70,6 +70,7 @@ class FakeEndpoint:
         self.keepalives = 0
         # starts to refuse, as a device does in a session that went bad
         self.refuse_starts = 0
+        self.clocks_without_output = 0
         # refuses our script, as firmware that only runs signed scripts does
         self.refuse_script = False
         self.load_scripts = 0
@@ -210,7 +211,12 @@ class FakeEndpoint:
         elif name == "mute":
             self.emit({"evt": "mute_set", "value": args[0] == "1"})
         elif name == "clock":
-            self.emit({"evt": "clock", "id": args[0], "local_time": self.local_time()})
+            if self.output is None:
+                # a session without an output has no clock, as on a device
+                self.clocks_without_output += 1
+                self.emit({"evt": "error", "cmd": name, "msg": "no output"})
+            else:
+                self.emit({"evt": "clock", "id": args[0], "local_time": self.local_time()})
         elif name == "formats":
             self.emit({"evt": "formats", "list": [list(f) for f in self.formats]})
         elif name == "teardown":

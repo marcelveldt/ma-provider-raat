@@ -484,8 +484,11 @@ class SendspinRaatBridge:
     async def _clock_loop(self) -> None:
         """Read the clock of the output while the bridge streams."""
         status_due = 0.0
-        while self._streaming and self._ready:
+        while True:
             await asyncio.sleep(CLOCK_INTERVAL)
+            if not (self._streaming and self._ready):
+                # the output can go during the sleep; a session without one has no clock to read
+                break
             with suppress(TimeoutError, LinkError):
                 await self._read_clock()
             status_due += CLOCK_INTERVAL

@@ -12,6 +12,7 @@ import pytest
 from aiosendspin.server.roles import AudioChunk
 from music_assistant_models.player import PlayerMedia
 
+from raat import bridge as bridge_module
 from raat import device as device_module
 from raat.bridge import SendspinRaatBridge
 from raat.device import PcmFormat, RaatDevice
@@ -373,6 +374,31 @@ async def test_lost_output_closes_the_session(fake: FakeEndpoint, device: RaatDe
     fake.emit({"evt": "output_lost", "reason": "source_deselected"})
     await _until(lambda: not device.connected)
     assert device.input_switch_seconds > 0
+
+
+async def test_bridge_reads_no_clock_after_a_lost_output(
+    fake: FakeEndpoint, device: RaatDevice, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A bridge that lost the output reads no clock until it set the output up again."""
+    monkeypatch.setattr(bridge_module, "CLOCK_INTERVAL", 0.05)
+    monkeypatch.setattr(device_module, "INPUT_SWITCH_SECONDS", 0.5)
+    provider = MagicMock()
+    provider.logger = logging.getLogger("test")
+    protocol = MagicMock()
+    protocol.protocol_id = "raat_id"
+    protocol.device = device
+    protocol.player = None
+    server = MagicMock()
+    server.clock.now_us = lambda: time.monotonic_ns() // 1000
+    bridge = SendspinRaatBridge(provider, protocol, server)
+    bridge.format = PcmFormat(44100, 16)
+    bridge._on_stream_start(MagicMock())  # noqa: SLF001 - what Sendspin calls
+    await _until(lambda: bridge._ready)  # noqa: SLF001 - the output is set up
+    fake.emit({"evt": "output_lost", "reason": "source_deselected"})
+    await _until(lambda: "select_source" in fake.commands)
+    await _until(lambda: bridge._ready)  # noqa: SLF001 - set up again
+    assert fake.clocks_without_output == 0
+    await bridge.stop()
 
 
 async def test_bridge_shows_what_plays(fake: FakeEndpoint, device: RaatDevice) -> None:

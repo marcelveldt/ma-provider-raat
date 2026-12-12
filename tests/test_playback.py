@@ -360,6 +360,49 @@ async def test_bridge_asks_a_long_lead_for_an_input_switch(
     await bridge.stop()
 
 
+async def test_bridge_asks_the_warm_lead_once_the_output_plays(
+    fake: FakeEndpoint, device: RaatDevice, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Once the output plays, the stream asks only the lead of the output delay, also after a loss."""
+    monkeypatch.setattr(device_module, "INPUT_SWITCH_SECONDS", 0.2)
+    device._last_active = 0.0  # noqa: SLF001 - quiet for a while
+    fake.speed = 1.0
+    provider = MagicMock()
+    provider.logger = logging.getLogger("test")
+    protocol = MagicMock()
+    protocol.protocol_id = "raat_id"
+    protocol.device = device
+    protocol.player = None
+    server = MagicMock()
+    server.clock.now_us = lambda: time.monotonic_ns() // 1000
+    bridge = SendspinRaatBridge(provider, protocol, server)
+    bridge.format = PcmFormat(44100, 16)
+    bridge._role = role = MagicMock()  # noqa: SLF001 - the role Sendspin gives
+    warm_ms = OUTPUT_DELAY_NS // 1_000_000 + 300
+    bridge._on_stream_start(MagicMock())  # noqa: SLF001 - what Sendspin calls
+    assert role.set_timing.call_args.kwargs["required_lead_time_ms"] == 6500
+    first_us = server.clock.now_us() + 1_500_000
+    for index in range(60):
+        bridge._on_audio_chunk(  # noqa: SLF001 - what Sendspin calls
+            AudioChunk(
+                data=bytes(4410 * 4),
+                timestamp_us=first_us + index * 100_000,
+                duration_us=100_000,
+                byte_count=4410 * 4,
+            )
+        )
+    await _until(lambda: bool(fake.outputs and fake.outputs[0].start_ns is not None))
+    assert role.set_timing.call_args.kwargs["required_lead_time_ms"] == warm_ms
+    fake.emit({"evt": "output_lost", "reason": "source_deselected"})
+    await _until(lambda: len(fake.outputs) == 2 and fake.outputs[1].start_ns is not None)
+    assert fake.commands.count("select_source") == 2
+    assert all(
+        call.kwargs["required_lead_time_ms"] == warm_ms
+        for call in role.set_timing.call_args_list[1:]
+    )
+    await bridge.stop()
+
+
 async def test_playing_output_keeps_the_input(device: RaatDevice) -> None:
     """An output that plays keeps the input of the device, however long ago it started."""
     device._last_active = 0.0  # noqa: SLF001 - quiet for a while

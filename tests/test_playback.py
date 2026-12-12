@@ -394,8 +394,8 @@ async def test_bridge_asks_the_warm_lead_once_the_output_plays(
     await _until(lambda: bool(fake.outputs and fake.outputs[0].start_ns is not None))
     assert role.set_timing.call_args.kwargs["required_lead_time_ms"] == warm_ms
     fake.emit({"evt": "output_lost", "reason": "source_deselected"})
-    await _until(lambda: "select_source" in fake.commands)
-    await _until(lambda: bridge._ready)  # noqa: SLF001 - set up again
+    await _until(lambda: len(fake.outputs) == 2 and fake.outputs[1].start_ns is not None)
+    assert fake.commands.count("select_source") == 2
     assert all(
         call.kwargs["required_lead_time_ms"] == warm_ms
         for call in role.set_timing.call_args_list[1:]

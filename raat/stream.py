@@ -197,10 +197,12 @@ class LocalStream:
                 await self._play_out()
             if (wait := self.device.input_switch_seconds) > 0:
                 await self.device.select_source()
+            await self.device.setup(pcm_format)
+            if wait > 0:
+                # some devices crash on a status before the setup of their output
                 await self._on_started()
                 self.device.mark_active()
                 await asyncio.sleep(wait)
-            await self.device.setup(pcm_format)
             base = 0
         self._format = pcm_format
         self.segments.clear()

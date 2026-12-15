@@ -385,14 +385,16 @@ class SendspinRaatBridge:
         await self.device.connect()
         if (wait := self.device.input_switch_seconds) > 0:
             await self.device.select_source()
-            self._send_status()
-            await asyncio.sleep(wait)
-            self.device.mark_active()
         if self.device.output != self.format:
             await self.device.setup(self.format)
             self._base_sample = 0
         else:
             await self._flush()
+        if wait > 0:
+            # some devices crash on a status before the setup of their output
+            self._send_status()
+            await asyncio.sleep(wait)
+            self.device.mark_active()
         # some devices start their clock again with a setup
         self.clock.reset()
         self._needs_flush = False

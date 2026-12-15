@@ -71,6 +71,7 @@ class FakeEndpoint:
         # starts to refuse, as a device does in a session that went bad
         self.refuse_starts = 0
         self.clocks_without_output = 0
+        self.playing_statuses_without_output = 0
         # refuses our script, as firmware that only runs signed scripts does
         self.refuse_script = False
         self.load_scripts = 0
@@ -171,7 +172,10 @@ class FakeEndpoint:
 
     def _command(self, text: str) -> None:  # noqa: C901, PLR0912 - one branch per command
         if text.startswith("status "):
-            self.statuses.append(json.loads(text[7:]))
+            self.statuses.append(status := json.loads(text[7:]))
+            self.playing_statuses_without_output += (
+                status.get("state") == "playing" and self.output is None
+            )
             return
         self.commands.append(text)
         name, *args = text.split()

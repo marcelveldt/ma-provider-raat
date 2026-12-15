@@ -82,7 +82,8 @@ def _stream(
 ) -> LocalStream:
     async def on_started() -> None:
         if started is not None:
-            started.append("started")
+            # the status a player sends then: only for an output that is set up
+            started.append("set up" if device.output is not None else "not set up")
 
     stream = LocalStream(mass, device, media, _audio, on_started)
     device.add_listener(
@@ -183,7 +184,7 @@ async def test_new_media_in_the_same_format_flushes(fake: FakeEndpoint, device: 
 async def test_fresh_output_waits_for_the_input(
     fake: FakeEndpoint, device: RaatDevice, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """After a long pause the output asks for the input and sends a status before its setup."""
+    """After a long pause the output asks for the input and sends a status after its setup."""
     monkeypatch.setattr(device_module, "INPUT_KEPT_SECONDS", 0.0)
     monkeypatch.setattr(device_module, "INPUT_SWITCH_SECONDS", 0.05)
     mass = _mass({"a": (44100, 16)})
@@ -193,7 +194,7 @@ async def test_fresh_output_waits_for_the_input(
     await asyncio.wait_for(stream.finished.wait(), 10)
     assert stream.error is None
     assert fake.commands.index("select_source") < fake.commands.index("setup 44100 16 2")
-    assert len(started) == 2
+    assert started == ["set up", "set up"]
 
 
 async def test_bridge_places_chunks_on_the_device_clock(
@@ -392,6 +393,7 @@ async def test_bridge_asks_the_warm_lead_once_the_output_plays(
             )
         )
     await _until(lambda: bool(fake.outputs and fake.outputs[0].start_ns is not None))
+    assert fake.playing_statuses_without_output == 0
     assert role.set_timing.call_args.kwargs["required_lead_time_ms"] == warm_ms
     fake.emit({"evt": "output_lost", "reason": "source_deselected"})
     await _until(lambda: len(fake.outputs) == 2 and fake.outputs[1].start_ns is not None)

@@ -586,7 +586,18 @@ class RaatBridgeManager(SendspinBridgeManagerBase[SendspinRaatBridge]):
 
         :param protocol: The protocol, which is attached to its player.
         """
-        return not self._is_only_connection(protocol)
+        if (player := protocol.player) is None:
+            return False
+        return any(
+            isinstance(
+                manager := getattr(other.provider, "bridge_manager", None),
+                SendspinBridgeManagerBase,
+            )
+            and manager.qualifies(other)
+            and self.mass.config.is_protocol_switched_on(other.protocol_id)
+            for other in player.attached_protocols.values()
+            if other is not protocol
+        )
 
     def _own_client_id(self, protocol: PlayerProtocol) -> str | None:
         """Return the client id of the MAC address of the device, else of its endpoint id."""

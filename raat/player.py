@@ -264,6 +264,9 @@ class RaatPlayer(PlayerProtocol):
         """Stop what plays and close the connection."""
         await super().on_detach()
         self.mass.cancel_timer(self._unavailable_timer)
+        # an attach again starts afresh
+        self._unavailable = False
+        self.update_endpoint(self.device.endpoint)
         await self._stop_stream(teardown=True)
         await self.device.close()
 

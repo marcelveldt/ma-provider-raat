@@ -169,6 +169,11 @@ async def test_unavailable_endpoint_stays_so_until_the_time_is_up(
 
         await _wait_for(lambda: protocol.available, 3)
         await _wait_for(lambda: bridge_manager.get_bridge(protocol.protocol_id) is not None, 5)
+
+        # a detach ends it, so an attach again starts afresh
+        protocol.make_unavailable(60.0)
+        await protocol.on_detach()
+        assert protocol.available
     finally:
         await fake.close()
 

@@ -390,18 +390,22 @@ class SendspinRaatBridge:
                 await asyncio.wait_for(self._wake.wait(), 0.5)
 
     def _give_up(self, err: Exception) -> None:
-        """Stop streaming and make RAAT unavailable on the device for a while."""
+        """Stop streaming; RAAT is unavailable for a while when another protocol of the device can play."""
+        takes_over = self.provider.bridge_manager.has_other_carrier(self.protocol)
         self.logger.warning(
-            "Bridge of %s failed %d times in a row, RAAT is unavailable on it for %.0f minutes: %s",
+            "Bridge of %s failed %d times in a row, %s: %s",
             self.protocol.display_name,
             MAX_FAILURES,
-            GIVE_UP_SECONDS / 60,
+            f"RAAT is unavailable on it for {GIVE_UP_SECONDS / 60:.0f} minutes"
+            if takes_over
+            else "the next play tries again",
             err,
         )
         self._halt()
         # run apart from the stream task, which the halt cancels
         self._run(self._release_output())
-        self.protocol.make_unavailable(GIVE_UP_SECONDS)
+        if takes_over:
+            self.protocol.make_unavailable(GIVE_UP_SECONDS)
 
     async def _prepare(self) -> None:
         """Set the output up in the bridge format and fit its clock."""
@@ -575,6 +579,14 @@ class RaatBridgeManager(SendspinBridgeManagerBase[SendspinRaatBridge]):
     def qualifies(self, protocol: PlayerProtocol) -> bool:
         """Return True for every RAAT endpoint that is available."""
         return isinstance(protocol, RaatPlayer) and protocol.available
+
+    def has_other_carrier(self, protocol: PlayerProtocol) -> bool:
+        """
+        Return whether another protocol of the player of a protocol can carry its Sendspin output.
+
+        :param protocol: The protocol, which is attached to its player.
+        """
+        return not self._is_only_connection(protocol)
 
     def _own_client_id(self, protocol: PlayerProtocol) -> str | None:
         """Return the client id of the MAC address of the device, else of its endpoint id."""

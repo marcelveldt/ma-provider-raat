@@ -3,6 +3,8 @@
 import asyncio
 import struct
 
+import pytest
+
 from raat.bridge import packed_pcm
 from raat.device import PcmFormat, RaatDevice, choose_format
 from raat.link import LL_REQUEST, MSG_AUDIO, RaatLink, audio_message, frame
@@ -152,6 +154,21 @@ async def test_link_answers_keepalives() -> None:
                 break
             await asyncio.sleep(0.01)
         assert fake.keepalives == 1
+    finally:
+        await link.close()
+        await fake.close()
+
+
+async def test_link_timeout_names_the_command() -> None:
+    """A command the endpoint does not answer in time fails with its name and the timeout."""
+    fake = FakeEndpoint()
+    fake.unanswered.add("select_source")
+    await fake.start()
+    link = RaatLink("127.0.0.1", fake.port, lambda _event: None)
+    try:
+        await link.connect()
+        with pytest.raises(TimeoutError, match=r"^No reply to select_source within 0.05 s$"):
+            await link.command("select_source", "source", 0.05)
     finally:
         await link.close()
         await fake.close()

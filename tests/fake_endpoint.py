@@ -75,6 +75,8 @@ class FakeEndpoint:
         # refuses our script, as firmware that only runs signed scripts does
         self.refuse_script = False
         self.load_scripts = 0
+        # commands it never answers, as a device that stopped answering them
+        self.unanswered: set[str] = set()
         self.port = 0
         self._server: asyncio.Server | None = None
         self._writer: asyncio.StreamWriter | None = None
@@ -170,7 +172,7 @@ class FakeEndpoint:
         elif frame_type == MSG_COMMAND:
             self._command(body.decode())
 
-    def _command(self, text: str) -> None:  # noqa: C901, PLR0912 - one branch per command
+    def _command(self, text: str) -> None:  # noqa: C901, PLR0912, PLR0915 - one branch per command
         if text.startswith("status "):
             self.statuses.append(status := json.loads(text[7:]))
             self.playing_statuses_without_output += (
@@ -179,6 +181,8 @@ class FakeEndpoint:
             return
         self.commands.append(text)
         name, *args = text.split()
+        if name in self.unanswered:
+            return
         output = self.output
         if name == "select_source":
             self.emit({"evt": "source", "args": {"n": 0}})

@@ -107,10 +107,16 @@ class RaatLink:
         :raises ScriptRefusedError: When the endpoint refuses the script.
         :raises LinkError: When the endpoint does not run the script.
         :raises OSError: When the connection cannot be made.
+        :raises TimeoutError: When the endpoint does not answer in time.
         """
-        self._reader, self._writer = await asyncio.wait_for(
-            asyncio.open_connection(self.host, self.port), CONNECT_TIMEOUT
-        )
+        try:
+            self._reader, self._writer = await asyncio.wait_for(
+                asyncio.open_connection(self.host, self.port), CONNECT_TIMEOUT
+            )
+        except TimeoutError as err:
+            raise TimeoutError(
+                f"No connection to {self.host}:{self.port} within {CONNECT_TIMEOUT:g} s"
+            ) from err
         self._read_task = asyncio.create_task(self._read_loop())
         self._send(
             LL_BEGIN_KEEPALIVE, struct.pack(">II", KEEPALIVE_INTERVAL_MS, KEEPALIVE_TIMEOUT_MS)
@@ -161,6 +167,7 @@ class RaatLink:
 
         :param payload: The request.
         :param timeout: Seconds to wait for the response.
+        :raises TimeoutError: When no response comes within the timeout.
         """
         request_id = self._next_request_id
         self._next_request_id += 1
@@ -169,6 +176,10 @@ class RaatLink:
         self._send(LL_REQUEST, struct.pack(">I", request_id) + json.dumps(payload).encode())
         try:
             return await asyncio.wait_for(future, timeout)
+        except TimeoutError as err:
+            raise TimeoutError(
+                f"No response to {payload.get('request')} within {timeout:g} s"
+            ) from err
         finally:
             self._requests.pop(request_id, None)
 
@@ -183,18 +194,20 @@ class RaatLink:
         :param timeout: Seconds to wait for the reply.
         :return: The reply, empty without one.
         :raises LinkError: When the command fails on the endpoint.
+        :raises TimeoutError: When no reply comes within the timeout.
         """
         if reply is None:
             self._send(MSG_COMMAND, text.encode())
             return {}
-        self._replies[text.split(maxsplit=1)[0]] = reply
+        name = text.split(maxsplit=1)[0]
+        self._replies[name] = reply
         waiter = self._expect(reply)
         self._send(MSG_COMMAND, text.encode())
         try:
             return await asyncio.wait_for(waiter, timeout)
-        except TimeoutError:
+        except TimeoutError as err:
             waiter.cancel()
-            raise
+            raise TimeoutError(f"No reply to {name} within {timeout:g} s") from err
 
     def send_status(self, status: dict[str, Any]) -> None:
         """

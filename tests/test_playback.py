@@ -446,6 +446,35 @@ async def test_bridge_reads_no_clock_after_a_lost_output(
     await bridge.stop()
 
 
+async def test_bridge_gives_up_a_device_that_does_not_answer(
+    fake: FakeEndpoint,
+    device: RaatDevice,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A bridge that cannot get the output ready a few times in a row makes RAAT unavailable."""
+    monkeypatch.setattr(device_module, "SOURCE_TIMEOUT", 0.1)
+    device._last_active = 0.0  # noqa: SLF001 - quiet for a while
+    fake.unanswered.add("select_source")
+    provider = MagicMock()
+    provider.logger = logging.getLogger("test")
+    protocol = MagicMock()
+    protocol.protocol_id = "raat_id"
+    protocol.display_name = "Fake"
+    protocol.device = device
+    protocol.player = None
+    bridge = SendspinRaatBridge(provider, protocol, MagicMock())
+    bridge.format = PcmFormat(44100, 16)
+    bridge._on_stream_start(MagicMock())  # noqa: SLF001 - what Sendspin calls
+    await _until(lambda: protocol.make_unavailable.called)
+    protocol.make_unavailable.assert_called_once_with(bridge_module.GIVE_UP_SECONDS)
+    assert fake.commands.count("select_source") == bridge_module.MAX_FAILURES
+    assert not bridge._streaming  # noqa: SLF001 - it stopped streaming
+    await _until(lambda: device.owner is None)
+    assert "No reply to select_source within 0.1 s" in caplog.text
+    await bridge.stop()
+
+
 async def test_bridge_shows_what_plays(fake: FakeEndpoint, device: RaatDevice) -> None:
     """The device shows the artwork and the position of what the group plays."""
     fake.speed = 1.0

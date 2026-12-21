@@ -77,6 +77,10 @@ WARM_GRACE_SECONDS = 4.0
 # the most silence written over audio that a clear dropped
 MAX_SILENCE_SECONDS = 20
 STATUS_INTERVAL = 5.0
+# failures in a row to get the output ready after which the bridge gives the device up, and
+# the seconds RAAT is then unavailable on it, so another bridge of the device takes over
+MAX_FAILURES = 3
+GIVE_UP_SECONDS = 600.0
 
 
 def bridge_format(supported: list[tuple[int, int, int]]) -> PcmFormat:
@@ -364,20 +368,40 @@ class SendspinRaatBridge:
     async def _stream(self) -> None:
         """Get the output ready, then write the audio Sendspin delivers while the stream lasts."""
         await self.device.claim(self, self._on_output_taken)
+        failures = 0
         while self._streaming:
             try:
                 if not self._ready:
                     await self._prepare()
                 await self._write_pending()
             except (OSError, TimeoutError, LinkError) as err:
+                failures += 1
+                if failures >= MAX_FAILURES:
+                    self._give_up(err)
+                    return
                 self.logger.warning("Bridge of %s failed: %s", self.protocol.display_name, err)
                 self._ready = False
                 self._placer = None
                 await asyncio.sleep(1)
                 continue
+            failures = 0
             self._wake.clear()
             with suppress(TimeoutError):
                 await asyncio.wait_for(self._wake.wait(), 0.5)
+
+    def _give_up(self, err: Exception) -> None:
+        """Stop streaming and make RAAT unavailable on the device for a while."""
+        self.logger.warning(
+            "Bridge of %s failed %d times in a row, RAAT is unavailable on it for %.0f minutes: %s",
+            self.protocol.display_name,
+            MAX_FAILURES,
+            GIVE_UP_SECONDS / 60,
+            err,
+        )
+        self._halt()
+        # run apart from the stream task, which the halt cancels
+        self._run(self._release_output())
+        self.protocol.make_unavailable(GIVE_UP_SECONDS)
 
     async def _prepare(self) -> None:
         """Set the output up in the bridge format and fit its clock."""

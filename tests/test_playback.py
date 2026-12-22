@@ -12,6 +12,7 @@ import pytest
 from aiosendspin.server.roles import AudioChunk
 from music_assistant_models.player import PlayerMedia
 
+from music_assistant.providers.sendspin.bridge_manager import SendspinBridgeManagerBase
 from raat import bridge as bridge_module
 from raat import device as device_module
 from raat.bridge import SendspinRaatBridge
@@ -482,6 +483,29 @@ async def test_bridge_gives_up_a_device_that_does_not_answer(
         protocol.make_unavailable.assert_not_called()
     assert "No reply to select_source within 0.1 s" in caplog.text
     await bridge.stop()
+
+
+def test_other_carrier_is_an_attached_protocol_that_can_bridge() -> None:
+    """Only another attached protocol that is switched on and can be bridged carries the output."""
+    bridge_manager = object.__new__(bridge_module.RaatBridgeManager)
+    bridge_manager.mass = MagicMock()
+    switched_on = {"other": True}
+    bridge_manager.mass.config.is_protocol_switched_on = switched_on.__getitem__
+    protocol = MagicMock()
+    protocol.player.attached_protocols = {"raat": protocol}
+    assert not bridge_manager.has_other_carrier(protocol)
+
+    other = MagicMock()
+    other.protocol_id = "other"
+    other.provider.bridge_manager = MagicMock(spec=SendspinBridgeManagerBase)
+    other.provider.bridge_manager.qualifies.return_value = True
+    protocol.player.attached_protocols = {"raat": protocol, "other": other}
+    assert bridge_manager.has_other_carrier(protocol)
+    switched_on["other"] = False
+    assert not bridge_manager.has_other_carrier(protocol)
+    switched_on["other"] = True
+    other.provider.bridge_manager.qualifies.return_value = False
+    assert not bridge_manager.has_other_carrier(protocol)
 
 
 async def test_bridge_shows_what_plays(fake: FakeEndpoint, device: RaatDevice) -> None:

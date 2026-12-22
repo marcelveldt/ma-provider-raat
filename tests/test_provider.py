@@ -11,7 +11,6 @@ from music_assistant_models.enums import PlaybackState, ProviderTier
 from music_assistant_models.player import PlayerMedia
 
 from music_assistant.mass import MusicAssistant
-from music_assistant.providers.sendspin.bridge_manager import SendspinBridgeManagerBase
 from raat.sood import Endpoint
 from tests import DOMAIN
 from tests.fake_endpoint import FakeEndpoint
@@ -208,46 +207,6 @@ async def test_unavailable_endpoint_comes_back_once_its_player_stops(
 
         playback_state.return_value = PlaybackState.IDLE
         await _wait_for(lambda: protocol.available, 2)
-    finally:
-        await fake.close()
-
-
-async def test_other_carrier_is_an_attached_protocol_that_can_bridge(
-    mass: MusicAssistant, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Only another attached protocol that is switched on and can be bridged carries the output."""
-    fake = FakeEndpoint()
-    await fake.start()
-    endpoint = Endpoint("fake-6", "127.0.0.1", fake.port, "Fake receiver", "Acme", "R1", "1")
-
-    async def discover(_local_ips: list[str], on_endpoint: Callable[[Endpoint], None]) -> None:
-        on_endpoint(endpoint)
-
-    module = importlib.import_module(f"music_assistant.providers.{DOMAIN}.provider")
-    monkeypatch.setattr(module, "discover", discover)
-    try:
-        await mass.config.setup_provider(DOMAIN)
-        protocol = await _wait_for(lambda: mass.players.get_protocol("raat_fake-6"))
-        player = await _wait_for(lambda: protocol.player)
-        bridge_manager = protocol.provider.bridge_manager
-        assert not bridge_manager.has_other_carrier(protocol)
-
-        other = MagicMock()
-        other.protocol_id = "other"
-        other.provider.bridge_manager = MagicMock(spec=SendspinBridgeManagerBase)
-        other.provider.bridge_manager.qualifies.return_value = True
-        monkeypatch.setattr(
-            type(player),
-            "attached_protocols",
-            PropertyMock(return_value={protocol.protocol_id: protocol, "other": other}),
-        )
-        switched_on = {"other": True}
-        monkeypatch.setattr(
-            mass.config, "is_protocol_switched_on", lambda protocol_id: switched_on[protocol_id]
-        )
-        assert bridge_manager.has_other_carrier(protocol)
-        switched_on["other"] = False
-        assert not bridge_manager.has_other_carrier(protocol)
     finally:
         await fake.close()
 

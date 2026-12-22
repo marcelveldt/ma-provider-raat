@@ -504,6 +504,9 @@ def test_other_carrier_is_an_attached_protocol_that_can_bridge() -> None:
     switched_on["other"] = False
     assert not bridge_manager.has_other_carrier(protocol)
     switched_on["other"] = True
+    other.available_for_playback = False
+    assert not bridge_manager.has_other_carrier(protocol)
+    other.available_for_playback = True
     other.provider.bridge_manager.qualifies.return_value = False
     assert not bridge_manager.has_other_carrier(protocol)
 

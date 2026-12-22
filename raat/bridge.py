@@ -593,6 +593,7 @@ class RaatBridgeManager(SendspinBridgeManagerBase[SendspinRaatBridge]):
                 manager := getattr(other.provider, "bridge_manager", None),
                 SendspinBridgeManagerBase,
             )
+            and other.available_for_playback
             and manager.qualifies(other)
             and self.mass.config.is_protocol_switched_on(other.protocol_id)
             for other in player.attached_protocols.values()

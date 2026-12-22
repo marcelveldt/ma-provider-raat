@@ -5,7 +5,7 @@ import importlib
 from collections.abc import AsyncGenerator, Callable
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, PropertyMock
 
 from music_assistant_models.enums import PlaybackState, ProviderTier
 from music_assistant_models.player import PlayerMedia
@@ -134,6 +134,79 @@ async def test_endpoint_that_refuses_the_script_is_unavailable(
         assert protocol.available
         assert fake.load_scripts == 2
         await _wait_for(lambda: bridge_manager.get_bridge(protocol.protocol_id) is not None, 5)
+    finally:
+        await fake.close()
+
+
+async def test_unavailable_endpoint_stays_so_until_the_time_is_up(
+    mass: MusicAssistant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An endpoint made unavailable for a while has no bridge then, also over discovery rounds."""
+    fake = FakeEndpoint()
+    await fake.start()
+    endpoint = Endpoint("fake-4", "127.0.0.1", fake.port, "Fake receiver", "Acme", "R1", "1")
+
+    async def discover(_local_ips: list[str], on_endpoint: Callable[[Endpoint], None]) -> None:
+        on_endpoint(endpoint)
+
+    module = importlib.import_module(f"music_assistant.providers.{DOMAIN}.provider")
+    monkeypatch.setattr(module, "discover", discover)
+    monkeypatch.setattr(module, "DISCOVERY_INTERVAL", 0.2)
+    try:
+        await mass.config.setup_provider(DOMAIN)
+        protocol = await _wait_for(lambda: mass.players.get_protocol("raat_fake-4"))
+        await _wait_for(lambda: protocol.player)
+        bridge_manager = protocol.provider.bridge_manager
+        await _wait_for(lambda: bridge_manager.get_bridge(protocol.protocol_id) is not None, 5)
+
+        protocol.make_unavailable(2.0)
+        assert not protocol.available
+        await _wait_for(lambda: bridge_manager.get_bridge(protocol.protocol_id) is None, 1)
+        # discovery rounds leave it unavailable
+        await asyncio.sleep(1)
+        assert not protocol.available
+        assert bridge_manager.get_bridge(protocol.protocol_id) is None
+
+        await _wait_for(lambda: protocol.available, 3)
+        await _wait_for(lambda: bridge_manager.get_bridge(protocol.protocol_id) is not None, 5)
+
+        # a detach ends it, so an attach again starts afresh
+        protocol.make_unavailable(60.0)
+        await protocol.on_detach()
+        assert protocol.available
+    finally:
+        await fake.close()
+
+
+async def test_unavailable_endpoint_comes_back_once_its_player_stops(
+    mass: MusicAssistant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An endpoint made unavailable stays so after its time while its player plays."""
+    fake = FakeEndpoint()
+    await fake.start()
+    endpoint = Endpoint("fake-5", "127.0.0.1", fake.port, "Fake receiver", "Acme", "R1", "1")
+
+    async def discover(_local_ips: list[str], on_endpoint: Callable[[Endpoint], None]) -> None:
+        on_endpoint(endpoint)
+
+    module = importlib.import_module(f"music_assistant.providers.{DOMAIN}.provider")
+    monkeypatch.setattr(module, "discover", discover)
+    player_module = importlib.import_module(f"music_assistant.providers.{DOMAIN}.player")
+    monkeypatch.setattr(player_module, "UNAVAILABLE_RECHECK_SECONDS", 0.2)
+    try:
+        await mass.config.setup_provider(DOMAIN)
+        protocol = await _wait_for(lambda: mass.players.get_protocol("raat_fake-5"))
+        player = await _wait_for(lambda: protocol.player)
+        # the player plays its Sendspin output over another protocol of the device
+        playback_state = PropertyMock(return_value=PlaybackState.PLAYING)
+        monkeypatch.setattr(type(player), "playback_state", playback_state)
+
+        protocol.make_unavailable(0.5)
+        await asyncio.sleep(1.5)
+        assert not protocol.available
+
+        playback_state.return_value = PlaybackState.IDLE
+        await _wait_for(lambda: protocol.available, 2)
     finally:
         await fake.close()
 

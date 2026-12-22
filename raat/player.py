@@ -41,6 +41,8 @@ if TYPE_CHECKING:
 # seconds between the transport statuses sent while playing
 STATUS_INTERVAL = 1.0
 ARTWORK_SIZE = 500
+# seconds between the checks whether a protocol made unavailable can come back
+UNAVAILABLE_RECHECK_SECONDS = 60.0
 # what the buttons of a device ask for, by the name of the control without separators
 CONTROLS = {
     "play": "cmd_play",
@@ -177,6 +179,8 @@ class RaatPlayer(PlayerProtocol):
         self._artwork_url: str | None = None
         # the endpoint as it was when it refused our script
         self._refused_endpoint: Endpoint | None = None
+        self._unavailable_timer = f"raat_unavailable_{protocol_id}"
+        self._unavailable = False
         self._remove_listener = self.device.add_listener(self._on_event)
         self.update_endpoint(endpoint)
 
@@ -212,7 +216,21 @@ class RaatPlayer(PlayerProtocol):
         self._attr_device_info.add_identifier(IdentifierType.IP_ADDRESS, endpoint.host)
         self._attr_device_info.add_identifier(IdentifierType.UUID, endpoint.unique_id)
         # an endpoint that refused our script stays unavailable until it changes, as with new firmware
-        self._attr_available = endpoint != self._refused_endpoint
+        self._attr_available = endpoint != self._refused_endpoint and not self._unavailable
+
+    def make_unavailable(self, seconds: float) -> None:
+        """
+        Make the protocol unavailable for a while; discovery leaves it so.
+
+        Its player plays its Sendspin output over another protocol of the device meanwhile,
+        and the protocol only comes back once its player does not play.
+
+        :param seconds: How long it stays unavailable at least.
+        """
+        self._unavailable = True
+        self._attr_available = False
+        self.mass.call_later(seconds, self._end_unavailable, task_id=self._unavailable_timer)
+        self.update_state()
 
     async def connect(self) -> None:
         """Connect to the endpoint when not connected, and read its volume."""
@@ -245,6 +263,10 @@ class RaatPlayer(PlayerProtocol):
     async def on_detach(self) -> None:
         """Stop what plays and close the connection."""
         await super().on_detach()
+        self.mass.cancel_timer(self._unavailable_timer)
+        # an attach again starts afresh
+        self._unavailable = False
+        self.update_endpoint(self.device.endpoint)
         await self._stop_stream(teardown=True)
         await self.device.close()
 
@@ -329,6 +351,17 @@ class RaatPlayer(PlayerProtocol):
         if force or media.image_url != self._artwork_url:
             self._artwork_url = media.image_url
             self.mass.create_task(self._send_artwork(media.image_url))
+
+    def _end_unavailable(self) -> None:
+        if self.player is not None and self.player.playback_state == PlaybackState.PLAYING:
+            # coming back takes the Sendspin output over, which drops the player out of its group
+            self.mass.call_later(
+                UNAVAILABLE_RECHECK_SECONDS, self._end_unavailable, task_id=self._unavailable_timer
+            )
+            return
+        self._unavailable = False
+        self.update_endpoint(self.device.endpoint)
+        self.update_state()
 
     async def _ensure_connected(self) -> None:
         if not self.device.connected:

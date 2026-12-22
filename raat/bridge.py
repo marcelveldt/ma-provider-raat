@@ -77,6 +77,10 @@ WARM_GRACE_SECONDS = 4.0
 # the most silence written over audio that a clear dropped
 MAX_SILENCE_SECONDS = 20
 STATUS_INTERVAL = 5.0
+# failures in a row to get the output ready after which the bridge gives the device up, and
+# the seconds RAAT is then unavailable on it, so another bridge of the device takes over
+MAX_FAILURES = 3
+GIVE_UP_SECONDS = 600.0
 
 
 def bridge_format(supported: list[tuple[int, int, int]]) -> PcmFormat:
@@ -364,20 +368,44 @@ class SendspinRaatBridge:
     async def _stream(self) -> None:
         """Get the output ready, then write the audio Sendspin delivers while the stream lasts."""
         await self.device.claim(self, self._on_output_taken)
+        failures = 0
         while self._streaming:
             try:
                 if not self._ready:
                     await self._prepare()
                 await self._write_pending()
             except (OSError, TimeoutError, LinkError) as err:
+                failures += 1
+                if failures >= MAX_FAILURES:
+                    self._give_up(err)
+                    return
                 self.logger.warning("Bridge of %s failed: %s", self.protocol.display_name, err)
                 self._ready = False
                 self._placer = None
                 await asyncio.sleep(1)
                 continue
+            failures = 0
             self._wake.clear()
             with suppress(TimeoutError):
                 await asyncio.wait_for(self._wake.wait(), 0.5)
+
+    def _give_up(self, err: Exception) -> None:
+        """Stop streaming; RAAT is unavailable for a while when another protocol of the device can play."""
+        takes_over = self.provider.bridge_manager.has_other_carrier(self.protocol)
+        self.logger.warning(
+            "Bridge of %s failed %d times in a row, %s: %s",
+            self.protocol.display_name,
+            MAX_FAILURES,
+            f"RAAT is unavailable on it for {GIVE_UP_SECONDS / 60:.0f} minutes"
+            if takes_over
+            else "the next play tries again",
+            err,
+        )
+        self._halt()
+        # run apart from the stream task, which the halt cancels
+        self._run(self._release_output())
+        if takes_over:
+            self.protocol.make_unavailable(GIVE_UP_SECONDS)
 
     async def _prepare(self) -> None:
         """Set the output up in the bridge format and fit its clock."""
@@ -551,6 +579,26 @@ class RaatBridgeManager(SendspinBridgeManagerBase[SendspinRaatBridge]):
     def qualifies(self, protocol: PlayerProtocol) -> bool:
         """Return True for every RAAT endpoint that is available."""
         return isinstance(protocol, RaatPlayer) and protocol.available
+
+    def has_other_carrier(self, protocol: PlayerProtocol) -> bool:
+        """
+        Return whether another protocol of the player of a protocol can carry its Sendspin output.
+
+        :param protocol: The protocol, which is attached to its player.
+        """
+        if (player := protocol.player) is None:
+            return False
+        return any(
+            isinstance(
+                manager := getattr(other.provider, "bridge_manager", None),
+                SendspinBridgeManagerBase,
+            )
+            and other.available_for_playback
+            and manager.qualifies(other)
+            and self.mass.config.is_protocol_switched_on(other.protocol_id)
+            for other in player.attached_protocols.values()
+            if other is not protocol
+        )
 
     def _own_client_id(self, protocol: PlayerProtocol) -> str | None:
         """Return the client id of the MAC address of the device, else of its endpoint id."""

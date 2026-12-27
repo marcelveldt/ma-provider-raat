@@ -365,7 +365,11 @@ async def test_bridge_asks_a_long_lead_for_an_input_switch(
 async def test_bridge_asks_the_warm_lead_once_the_output_plays(
     fake: FakeEndpoint, device: RaatDevice, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Once the output plays, the stream asks only the lead of the output delay, also after a loss."""
+    """
+    Once the output plays, the stream asks only the lead of the output delay, also after a loss.
+
+    That lead is all it is kept ahead then, so a live source is not heard later than needed.
+    """
     monkeypatch.setattr(device_module, "INPUT_SWITCH_SECONDS", 0.2)
     device._last_active = 0.0  # noqa: SLF001 - quiet for a while
     fake.speed = 1.0
@@ -383,6 +387,8 @@ async def test_bridge_asks_the_warm_lead_once_the_output_plays(
     warm_ms = OUTPUT_DELAY_NS // 1_000_000 + 300
     bridge._on_stream_start(MagicMock())  # noqa: SLF001 - what Sendspin calls
     assert role.set_timing.call_args.kwargs["required_lead_time_ms"] == 6500
+    # the output delay is only known once the output is set up
+    assert role.set_timing.call_args.kwargs["min_buffer_ms"] == 1000
     first_us = server.clock.now_us() + 1_500_000
     for index in range(60):
         bridge._on_audio_chunk(  # noqa: SLF001 - what Sendspin calls
@@ -400,7 +406,7 @@ async def test_bridge_asks_the_warm_lead_once_the_output_plays(
     await _until(lambda: len(fake.outputs) == 2 and fake.outputs[1].start_ns is not None)
     assert fake.commands.count("select_source") == 2
     assert all(
-        call.kwargs["required_lead_time_ms"] == warm_ms
+        call.kwargs == {"required_lead_time_ms": warm_ms, "min_buffer_ms": warm_ms}
         for call in role.set_timing.call_args_list[1:]
     )
     await bridge.stop()

@@ -60,6 +60,9 @@ BRIDGE_FORMATS = ((44100, 24), (48000, 24), (44100, 16), (48000, 16))
 # once the output plays, the output delay plus WARM_LEAD_MARGIN_MS again
 SETUP_START_LEAD_MS = 2000
 COLD_START_LEAD_MS = 6500
+# how far ahead of its time a stream that plays is delivered at least, which is what a live
+# source is heard later by, on all players of the group: the output delay plus
+# WARM_LEAD_MARGIN_MS, or this while the output delay is not known yet
 MIN_BUFFER_MS = 1000
 # how far ahead of now audio is written: devices choke on large bursts
 WRITE_AHEAD_NS = 3_000_000_000
@@ -224,9 +227,7 @@ class SendspinRaatBridge:
             self._role.setup_audio_requirements(
                 self.format.sample_rate, self.format.bit_depth, self.format.channels
             )
-            self._role.set_timing(
-                required_lead_time_ms=COLD_START_LEAD_MS, min_buffer_ms=MIN_BUFFER_MS
-            )
+            self._set_lead(COLD_START_LEAD_MS)
         self.logger.info(
             "Sendspin bridge registered for %s (client_id=%s, %s)",
             self.protocol.display_name,
@@ -297,7 +298,8 @@ class SendspinRaatBridge:
     def _set_lead(self, lead_ms: int) -> None:
         """Ask Sendspin to deliver audio this far ahead of its time, in ms."""
         if self._role is not None:
-            self._role.set_timing(required_lead_time_ms=lead_ms, min_buffer_ms=MIN_BUFFER_MS)
+            min_buffer_ms = self._warm_lead_ms() if self.device.output_delay_ns else MIN_BUFFER_MS
+            self._role.set_timing(required_lead_time_ms=lead_ms, min_buffer_ms=min_buffer_ms)
 
     def _on_stream_end(self) -> None:
         """Let the output play out what it holds, and release it some time after."""

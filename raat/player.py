@@ -239,11 +239,17 @@ class RaatPlayer(PlayerProtocol):
         try:
             await self.device.connect()
         except ScriptRefusedError as err:
-            self.logger.warning(
-                "%s does not run unsigned scripts, so RAAT is not available on it: %s",
-                self.display_name,
-                err,
-            )
+            if err.signed_only:
+                self.logger.warning(
+                    "%s only runs signed scripts, so RAAT is not available on it",
+                    self.display_name,
+                )
+            else:
+                self.logger.warning(
+                    "Our script fails on %s, so RAAT is not available on it: %s",
+                    self.display_name,
+                    err,
+                )
             self._refused_endpoint = self.device.endpoint
             self._attr_available = False
             self.update_state()

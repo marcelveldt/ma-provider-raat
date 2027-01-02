@@ -2,11 +2,13 @@
 
 import asyncio
 import importlib
+import logging
 from collections.abc import AsyncGenerator, Callable
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock, PropertyMock
 
+import pytest
 from music_assistant_models.enums import PlaybackState, ProviderTier
 from music_assistant_models.player import PlayerMedia
 
@@ -16,7 +18,6 @@ from tests import DOMAIN
 from tests.fake_endpoint import FakeEndpoint
 
 if TYPE_CHECKING:
-    import pytest
     from music_assistant_models.media_items import AudioFormat
 
 
@@ -33,7 +34,9 @@ async def test_discovered_endpoint_plays(
     await fake.start()
     endpoint = Endpoint("fake-1", "127.0.0.1", fake.port, "Fake receiver", "Acme", "R1", "1")
 
-    async def discover(_local_ips: list[str], on_endpoint: Callable[[Endpoint], None]) -> None:
+    async def discover(
+        _local_ips: list[str], on_endpoint: Callable[[Endpoint], None], _logger: logging.Logger
+    ) -> None:
         on_endpoint(endpoint)
 
     # the module the server loads the provider as; discovery never reaches the network
@@ -76,7 +79,9 @@ async def test_new_media_replaces_the_stream_that_plays(
     await fake.start()
     endpoint = Endpoint("fake-2", "127.0.0.1", fake.port, "Fake receiver", "Acme", "R1", "1")
 
-    async def discover(_local_ips: list[str], on_endpoint: Callable[[Endpoint], None]) -> None:
+    async def discover(
+        _local_ips: list[str], on_endpoint: Callable[[Endpoint], None], _logger: logging.Logger
+    ) -> None:
         on_endpoint(endpoint)
 
     module = importlib.import_module(f"music_assistant.providers.{DOMAIN}.provider")
@@ -99,16 +104,47 @@ async def test_new_media_replaces_the_stream_that_plays(
         await fake.close()
 
 
+@pytest.mark.parametrize(
+    ("status", "warning"),
+    [
+        (
+            "InvalidCodeSignature",
+            "Fake receiver only runs signed scripts, so RAAT is not available on it",
+        ),
+        (
+            "ScriptError",
+            (
+                "Our script fails on Fake receiver, so RAAT is not available on it: "
+                "load_script answered {'status': 'ScriptError'}; the log of the endpoint:\n"
+                "  new script with name=music_assistant.lua\n"
+                "  script failed: ScriptError"
+            ),
+        ),
+    ],
+    ids=["signed_only", "script_error"],
+)
 async def test_endpoint_that_refuses_the_script_is_unavailable(
-    mass: MusicAssistant, monkeypatch: pytest.MonkeyPatch
+    mass: MusicAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    status: str,
+    warning: str,
 ) -> None:
-    """An endpoint that refuses our script is no output and has no bridge until it changes."""
+    """
+    An endpoint that refuses our script is no output and has no bridge until it changes.
+
+    The warning tells firmware that only runs signed scripts from a script that fails, and
+    for the latter holds what the endpoint logged about the script.
+    """
     fake = FakeEndpoint()
-    fake.refuse_script = True
+    fake.script_status = status
+    fake.log = ["new script with name=music_assistant.lua", "an earlier session"]
     await fake.start()
     endpoint = Endpoint("fake-3", "127.0.0.1", fake.port, "Fake receiver", "Acme", "R1", "1")
 
-    async def discover(_local_ips: list[str], on_endpoint: Callable[[Endpoint], None]) -> None:
+    async def discover(
+        _local_ips: list[str], on_endpoint: Callable[[Endpoint], None], _logger: logging.Logger
+    ) -> None:
         on_endpoint(endpoint)
 
     module = importlib.import_module(f"music_assistant.providers.{DOMAIN}.provider")
@@ -119,6 +155,10 @@ async def test_endpoint_that_refuses_the_script_is_unavailable(
         protocol = await _wait_for(lambda: mass.players.get_protocol("raat_fake-3"))
         await _wait_for(lambda: protocol.player)
         await _wait_for(lambda: not protocol.available, 2)
+        assert warning in caplog.text
+        assert "an earlier session" not in caplog.text
+        # the log is read for a script that fails only
+        assert fake.log_reads == int(status == "ScriptError")
         bridge_manager = protocol.provider.bridge_manager
         await _wait_for(lambda: bridge_manager.get_bridge(protocol.protocol_id) is None, 2)
         # later discovery rounds leave it alone
@@ -128,7 +168,7 @@ async def test_endpoint_that_refuses_the_script_is_unavailable(
         assert bridge_manager.get_bridge(protocol.protocol_id) is None
 
         # other firmware, which runs the script
-        fake.refuse_script = False
+        fake.script_status = "Success"
         endpoint = replace(endpoint, raat_version="2")
         await _wait_for(lambda: protocol.device.connected, 5)
         assert protocol.available
@@ -146,7 +186,9 @@ async def test_unavailable_endpoint_stays_so_until_the_time_is_up(
     await fake.start()
     endpoint = Endpoint("fake-4", "127.0.0.1", fake.port, "Fake receiver", "Acme", "R1", "1")
 
-    async def discover(_local_ips: list[str], on_endpoint: Callable[[Endpoint], None]) -> None:
+    async def discover(
+        _local_ips: list[str], on_endpoint: Callable[[Endpoint], None], _logger: logging.Logger
+    ) -> None:
         on_endpoint(endpoint)
 
     module = importlib.import_module(f"music_assistant.providers.{DOMAIN}.provider")
@@ -186,7 +228,9 @@ async def test_unavailable_endpoint_comes_back_once_its_player_stops(
     await fake.start()
     endpoint = Endpoint("fake-5", "127.0.0.1", fake.port, "Fake receiver", "Acme", "R1", "1")
 
-    async def discover(_local_ips: list[str], on_endpoint: Callable[[Endpoint], None]) -> None:
+    async def discover(
+        _local_ips: list[str], on_endpoint: Callable[[Endpoint], None], _logger: logging.Logger
+    ) -> None:
         on_endpoint(endpoint)
 
     module = importlib.import_module(f"music_assistant.providers.{DOMAIN}.provider")

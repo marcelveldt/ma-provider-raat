@@ -1,10 +1,13 @@
 """Tests of SOOD, the LL link and the helpers of the player."""
 
 import asyncio
+import logging
 import struct
+from typing import Any
 
 import pytest
 
+from music_assistant.constants import VERBOSE_LOG_LEVEL
 from raat.bridge import packed_pcm
 from raat.device import PcmFormat, RaatDevice, choose_format
 from raat.link import LL_REQUEST, MSG_AUDIO, RaatLink, audio_message, frame
@@ -121,8 +124,6 @@ async def test_link_connects_and_reads_formats() -> None:
     fake = FakeEndpoint()
     await fake.start()
     endpoint = Endpoint("id", "127.0.0.1", fake.port, "Fake", "Acme", "R1", "1")
-    import logging  # noqa: PLC0415
-
     device = RaatDevice(endpoint, logging.getLogger("test"))
     try:
         await device.connect()
@@ -145,7 +146,7 @@ async def test_link_answers_keepalives() -> None:
     """The link answers each keepalive of the endpoint, which drops a silent link."""
     fake = FakeEndpoint()
     await fake.start()
-    link = RaatLink("127.0.0.1", fake.port, lambda _event: None)
+    link = RaatLink("127.0.0.1", fake.port, lambda _event: None, logging.getLogger("test"))
     try:
         await link.connect()
         fake.ping()
@@ -159,12 +160,38 @@ async def test_link_answers_keepalives() -> None:
         await fake.close()
 
 
+async def test_link_logs_to_its_logger(caplog: pytest.LogCaptureFixture) -> None:
+    """The link logs to the logger it is given, at verbose every command and event but stats."""
+    caplog.set_level(VERBOSE_LOG_LEVEL, logger="test.link")
+    fake = FakeEndpoint()
+    await fake.start()
+    events: list[dict[str, Any]] = []
+    link = RaatLink("127.0.0.1", fake.port, events.append, logging.getLogger("test.link"))
+    try:
+        await link.connect()
+        await link.command("setup 44100 16 2", "setup")
+        # the fake sends stats once its output is set up
+        for _ in range(50):
+            if any(event["evt"] == "stats" for event in events):
+                break
+            await asyncio.sleep(0.01)
+    finally:
+        await link.close()
+        await fake.close()
+    assert any(event["evt"] == "stats" for event in events)
+    messages = [record.getMessage() for record in caplog.records if record.name == "test.link"]
+    assert "load_script on 127.0.0.1: {'status': 'Success'}" in messages
+    assert "To 127.0.0.1: setup 44100 16 2" in messages
+    assert "From 127.0.0.1: {'evt': 'setup', 'ok': True, 'delay': 50000000}" in messages
+    assert not [message for message in messages if "'stats'" in message]
+
+
 async def test_link_timeout_names_the_command() -> None:
     """A command the endpoint does not answer in time fails with its name and the timeout."""
     fake = FakeEndpoint()
     fake.unanswered.add("select_source")
     await fake.start()
-    link = RaatLink("127.0.0.1", fake.port, lambda _event: None)
+    link = RaatLink("127.0.0.1", fake.port, lambda _event: None, logging.getLogger("test"))
     try:
         await link.connect()
         with pytest.raises(TimeoutError, match=r"^No reply to select_source within 0.05 s$"):

@@ -72,9 +72,13 @@ class FakeEndpoint:
         self.refuse_starts = 0
         self.clocks_without_output = 0
         self.playing_statuses_without_output = 0
-        # refuses our script, as firmware that only runs signed scripts does
-        self.refuse_script = False
+        # its answer to our script: "InvalidCodeSignature" from firmware that only runs signed
+        # scripts, "ScriptError" for a script that fails
+        self.script_status = "Success"
         self.load_scripts = 0
+        # the log of the device, as get_log reads it
+        self.log: list[str] = []
+        self.log_reads = 0
         # commands it never answers, as a device that stopped answering them
         self.unanswered: set[str] = set()
         self.port = 0
@@ -153,14 +157,24 @@ class FakeEndpoint:
             request = json.loads(body[4:])
             assert self._writer is not None
             is_load = request.get("request") == "load_script"
-            status = "InvalidCodeSignature" if is_load and self.refuse_script else "Success"
-            response = struct.pack(">IB", request_id, 1) + json.dumps({"status": status}).encode()
+            answer: dict[str, Any] = {"status": self.script_status if is_load else "Success"}
+            if request.get("request") == "get_log":
+                self.log_reads += 1
+                answer = {
+                    "entries": [
+                        {"seq": seq, "time": 0, "text": text} for seq, text in enumerate(self.log)
+                    ]
+                }
+            response = struct.pack(">IB", request_id, 1) + json.dumps(answer).encode()
             self._writer.write(frame(LL_RESPONSE, response))
             if is_load:
                 assert "raat.session.message_handlers" in request["script"]
                 self.load_scripts += 1
-                if not self.refuse_script:
+                self.log.append(f"new script with name={request['name']}")
+                if self.script_status == "Success":
                     self.emit({"evt": "loaded", "volume": self.volume})
+                else:
+                    self.log.append(f"script failed: {self.script_status}")
         elif frame_type == LL_KEEPALIVE:
             self.keepalives += 1
         elif frame_type == MSG_AUDIO:

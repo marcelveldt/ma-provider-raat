@@ -129,7 +129,7 @@ class RaatDevice:
         async with self._connect_lock:
             if self.connected:
                 return
-            link = RaatLink(self.endpoint.host, self.endpoint.port, self._on_event)
+            link = RaatLink(self.endpoint.host, self.endpoint.port, self._on_event, self.logger)
             loaded = await link.connect()
             self._link = link
             self.output = None

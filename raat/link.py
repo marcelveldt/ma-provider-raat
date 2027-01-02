@@ -17,6 +17,8 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
+from music_assistant.constants import VERBOSE_LOG_LEVEL
+
 LL_REQUEST = 0x80000001
 LL_RESPONSE = 0x80000002
 LL_KEEPALIVE = 0x80000003
@@ -35,8 +37,9 @@ CONNECT_TIMEOUT = 10.0
 COMMAND_TIMEOUT = 10.0
 KEEPALIVE_INTERVAL_MS = 2000
 KEEPALIVE_TIMEOUT_MS = 10000
-
-LOGGER = logging.getLogger(__name__)
+LOG_TIMEOUT = 3.0
+# the most lines of the log of the endpoint a refused script reports
+LOG_LINES = 20
 
 type EventCallback = Callable[[dict[str, Any]], None]
 
@@ -46,7 +49,23 @@ class LinkError(Exception):
 
 
 class ScriptRefusedError(LinkError):
-    """The endpoint does not run our script, as firmware that only runs signed scripts does."""
+    """
+    The endpoint does not run our script.
+
+    Either its firmware only runs signed scripts (`signed_only`), or the script fails to load or
+    run on it; the message holds the answer of the endpoint, and in the latter case the lines of
+    its log about the script.
+    """
+
+    def __init__(self, message: str, *, signed_only: bool) -> None:
+        """
+        Initialize the error.
+
+        :param message: What the endpoint answered, with the lines of its log about the script.
+        :param signed_only: Whether the firmware only runs signed scripts.
+        """
+        super().__init__(message)
+        self.signed_only = signed_only
 
 
 def frame(frame_type: int, body: bytes) -> bytes:
@@ -72,17 +91,21 @@ def audio_message(sample: int, pcm: bytes) -> bytes:
 class RaatLink:
     """One connection to a RAAT endpoint with our script loaded."""
 
-    def __init__(self, host: str, port: int, on_event: EventCallback) -> None:
+    def __init__(
+        self, host: str, port: int, on_event: EventCallback, logger: logging.Logger
+    ) -> None:
         """
         Initialize the link; nothing is sent before `connect`.
 
         :param host: The address of the endpoint.
         :param port: Its TCP port.
         :param on_event: Called for every event of the script, also the replies.
+        :param logger: The logger to log to.
         """
         self.host = host
         self.port = port
         self._on_event = on_event
+        self._logger = logger
         self._reader: asyncio.StreamReader | None = None
         self._writer: asyncio.StreamWriter | None = None
         self._read_task: asyncio.Task[None] | None = None
@@ -133,9 +156,13 @@ class RaatLink:
                     "signature": None,
                 }
             )
-            LOGGER.debug("load_script on %s: %s", self.host, result)
+            self._logger.debug("load_script on %s: %s", self.host, result)
             if (status := result.get("status")) != "Success":
-                raise ScriptRefusedError(f"The endpoint refuses the script: {status}")  # noqa: TRY301 - closes the link like any failure here
+                signed_only = status == "InvalidCodeSignature"
+                message = f"load_script answered {result}"
+                if not signed_only and (lines := await self._script_log()):
+                    message += "; the log of the endpoint:\n  " + "\n  ".join(lines)
+                raise ScriptRefusedError(message, signed_only=signed_only)  # noqa: TRY301 - closes the link like any failure here
             try:
                 return await asyncio.wait_for(loaded, COMMAND_TIMEOUT)
             except TimeoutError as err:
@@ -251,6 +278,8 @@ class RaatLink:
         if not self.connected:
             raise LinkError(f"Not connected to {self.host}")
         assert self._writer is not None
+        if frame_type == MSG_COMMAND and self._logger.isEnabledFor(VERBOSE_LOG_LEVEL):
+            self._logger.log(VERBOSE_LOG_LEVEL, "To %s: %s", self.host, body.decode())
         self._writer.write(frame(frame_type, body))
 
     def _dispatch(self, frame_type: int, body: bytes) -> None:
@@ -271,13 +300,15 @@ class RaatLink:
         try:
             event = json.loads(body)
         except ValueError:
-            LOGGER.debug("Unreadable message of type %s from %s", frame_type, self.host)
+            self._logger.debug("Unreadable message of type %s from %s", frame_type, self.host)
             return
         name = event.get("evt")
+        if name != "stats":
+            self._logger.log(VERBOSE_LOG_LEVEL, "From %s: %s", self.host, event)
         if isinstance(name, str):
             self._answer(name, event)
         if name == "error":
-            LOGGER.warning("RAAT endpoint %s reported an error: %s", self.host, event)
+            self._logger.warning("RAAT endpoint %s reported an error: %s", self.host, event)
             if (reply := self._replies.get(event.get("cmd"))) is not None:
                 self._answer(reply, LinkError(str(event.get("msg"))))
         self._on_event(event)
@@ -294,6 +325,19 @@ class RaatLink:
                     future.set_result(result)
                 return
 
+    async def _script_log(self) -> list[str]:
+        """Return what the endpoint logged about our script, or its last lines without that."""
+        try:
+            response = await self.request({"request": "get_log", "min_seq": 0}, LOG_TIMEOUT)
+            lines = [str(entry["text"]) for entry in response["entries"]]
+        except (LinkError, TimeoutError, KeyError, TypeError) as err:
+            self._logger.debug("No log of %s: %s", self.host, err)
+            return []
+        marker = f"name={SCRIPT_NAME}"
+        starts = [index for index, line in enumerate(lines) if marker in line]
+        start = starts[-1] if starts else max(0, len(lines) - LOG_LINES)
+        return lines[start : start + LOG_LINES]
+
     async def _read_loop(self) -> None:
         assert self._reader is not None
         try:
@@ -303,7 +347,7 @@ class RaatLink:
                 body = await self._reader.readexactly(total - 8)
                 self._dispatch(frame_type, body)
         except (asyncio.IncompleteReadError, OSError) as err:
-            LOGGER.debug("Connection to %s lost: %s", self.host, err)
+            self._logger.debug("Connection to %s lost: %s", self.host, err)
         finally:
             self._shut()
 

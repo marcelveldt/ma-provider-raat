@@ -30,6 +30,15 @@ on the same network.
 - A device that was off or out of reach is found again within a minute after it comes back.
 - Some devices take a few seconds to switch to their network input when playback starts.
 
+## Devices
+
+RAAT cannot work on a device whose firmware only runs scripts signed by Roon. Music Assistant then
+logs that the device only runs signed scripts, and leaves RAAT off for it.
+
+- Known to work: JBL MA9100HP, WiiM Pro, WiiM Amp, NAD T758.
+- Only run signed scripts: Cambridge Audio Evo 150, Devialet Phantom Ultimate 108 dB (firmware
+  3.2.9), Naim Uniti Nova, WiiM Bar (firmware 5.2.833833).
+
 ## Development
 
 `uv sync`, then `uv run pytest`, `uv run ruff check .`, `uv run ruff format .`, `uv run mypy` and

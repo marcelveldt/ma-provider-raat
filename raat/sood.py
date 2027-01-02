@@ -20,8 +20,6 @@ _MAGIC = b"SOOD\x02"
 # a value of this length is absent (null)
 _NULL_LENGTH = 0xFFFF
 
-LOGGER = logging.getLogger(__name__)
-
 
 @dataclass(frozen=True)
 class Endpoint:
@@ -114,13 +112,17 @@ def query_packets() -> list[bytes]:
 
 
 async def discover(
-    local_ips: list[str], on_endpoint: Callable[[Endpoint], None], timeout: float = 3.0
+    local_ips: list[str],
+    on_endpoint: Callable[[Endpoint], None],
+    logger: logging.Logger,
+    timeout: float = 3.0,
 ) -> None:
     """
     Query the networks of the given local addresses for RAAT endpoints.
 
     :param local_ips: The IPv4 addresses of this host to query from.
     :param on_endpoint: Called for every answer of an endpoint.
+    :param logger: The logger to log to.
     :param timeout: How long to listen for answers, in seconds.
     """
     loop = asyncio.get_running_loop()
@@ -133,7 +135,7 @@ async def discover(
                 lambda: _ReplyProtocol(on_endpoint), sock=sock
             )
         except OSError as err:
-            LOGGER.debug("Cannot query for RAAT endpoints from %s: %s", local_ip, err)
+            logger.debug("Cannot query for RAAT endpoints from %s: %s", local_ip, err)
             continue
         transports.append(transport)
         for target in (SOOD_GROUP, "255.255.255.255"):

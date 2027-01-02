@@ -71,7 +71,7 @@ class RaatProvider(PlayerProvider):
                     if not ipaddress.ip_address(ip).is_loopback
                 ]
                 found: dict[str, Endpoint] = {}
-                await discover(local_ips, partial(_keep, found))
+                await discover(local_ips, partial(_keep, found), self.logger)
                 for endpoint in found.values():
                     await self._on_endpoint(endpoint)
                 await self._forget_missing()
